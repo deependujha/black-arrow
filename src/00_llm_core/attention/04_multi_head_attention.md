@@ -53,6 +53,14 @@ Each head then runs ordinary causal attention on its own slice. For `n` tokens:
 
 The key line is the scores: `(n × 2) · (2 × n)` is still `n × n`. Halving the vector width does **not** shrink the score matrix. So every head gets a full token-by-token attention pattern, and we now have two of them.
 
+As a formula, with `W_Q^(i)` the columns of `W_Q` that belong to head `i`, and `h` heads:
+
+$$
+\text{head}\_i = \text{Attention}\big(X W\_Q^{(i)}, \\; X W\_K^{(i)}, \\; X W\_V^{(i)}\big) \qquad \text{MultiHead}(X) = [\\, \text{head}\_1 \\; ; \\; \dots \\; ; \\; \text{head}\_h \\,] \\, W\_O
+$$
+
+Each head is the [causal attention](./03_causal_attention.md) formula on its own slice. The results are joined side by side and passed through one more matrix, `W_O`.
+
 <img src="images/multi_head_attention_recap.png" alt="Multi-head attention end to end: the input X is multiplied by a separate set of query, key, and value weight matrices for each of 8 heads, attention is computed per head to give Z0 to Z7, and these are concatenated and multiplied by an output matrix W_O to give the final Z" style="background: #fff; padding: 8px; border-radius: 6px;">
 
 *Image: [Jay Alammar, The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/) (CC BY-NC-SA 4.0). This shows 8 heads, as in the original Transformer.*
@@ -65,42 +73,62 @@ Same setup as the previous pages: 5 tokens, `d_in = 8`, `d_out = 4`, and the sam
 - Head 2 uses columns 3 and 4.
 - The scale factor is now `√head_dim = √2`, because that is the dimension of each key.
 
+```python
+import torch
+
+torch.manual_seed(235)
+X = torch.randn(5, 8)                           # the, next, day, is, bright
+W_Q, W_K, W_V = torch.randn(3, 8, 4) * 0.5
+Q, K, V = X @ W_Q, X @ W_K, X @ W_V
+future = torch.triu(torch.ones(5, 5), diagonal=1).bool()
+
+head_weights, head_context = [], []
+for columns in (slice(0, 2), slice(2, 4)):              # head 1, head 2
+    scores = Q[:, columns] @ K[:, columns].T            # (5, 5), from 2 of the 4 dimensions
+    scores = scores.masked_fill(future, float("-inf"))
+    weights = torch.softmax(scores / 2 ** 0.5, dim=-1)  # √head_dim = √2
+    head_weights.append(weights)
+    head_context.append(weights @ V[:, columns])        # (5, 2)
+
+context = torch.cat(head_context, dim=-1)               # (5, 4): the heads side by side
+```
+
 Head 1 attention weights:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
 | **the** | 1.00 | 0 | 0 | 0 | 0 |
-| **next** | 0.61 | 0.39 | 0 | 0 | 0 |
-| **day** | 0.13 | 0.83 | 0.04 | 0 | 0 |
-| **is** | 0.25 | 0.19 | 0.26 | 0.30 | 0 |
-| **bright** | 0.00 | **0.99** | 0.00 | 0.00 | 0.00 |
+| **next** | 0.64 | 0.36 | 0 | 0 | 0 |
+| **day** | 0.55 | 0.17 | 0.28 | 0 | 0 |
+| **is** | 0.26 | 0.37 | 0.19 | 0.18 | 0 |
+| **bright** | 0.03 | 0.09 | **0.50** | 0.20 | 0.18 |
 
 Head 2 attention weights:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
 | **the** | 1.00 | 0 | 0 | 0 | 0 |
-| **next** | 0.63 | 0.37 | 0 | 0 | 0 |
-| **day** | 0.25 | 0.74 | 0.01 | 0 | 0 |
-| **is** | 0.28 | 0.24 | 0.44 | 0.04 | 0 |
-| **bright** | 0.14 | 0.17 | 0.08 | **0.47** | 0.13 |
+| **next** | 0.61 | 0.39 | 0 | 0 | 0 |
+| **day** | 0.16 | 0.17 | 0.68 | 0 | 0 |
+| **is** | 0.39 | 0.34 | 0.12 | 0.16 | 0 |
+| **bright** | **0.58** | 0.30 | 0.05 | 0.04 | 0.03 |
 
 Look at the last row. For the query `bright`:
 
-- Head 1 puts 99% on `next`.
-- Head 2 puts most of its weight on `is` and spreads the rest.
+- Head 1 puts 50% on `day`.
+- Head 2 puts 58% on `the` and 30% on `next`, and almost nothing on `day`.
 
-Same token, same input, two different attention patterns. A single head gave only the first one (95% on `next`).
+Same token, same input, two different attention patterns. The single head of the [previous page](./03_causal_attention.md#the-worked-example) showed neither. Its row for `bright` was `[0.22, 0.30, 0.26, 0.12, 0.09]`: a blur with no clear winner.
 
 Each head multiplies its weights by its own values to get an `n × 2` context matrix. Joined side by side:
 
 ```text
               head 1            head 2
-the      [ −0.10  −0.28  |   0.52   1.03 ]
-next     [  0.20  −0.08  |  −0.35   0.58 ]
-day      [  0.51   0.15  |  −1.21   0.13 ]
-is       [  0.28   0.57  |  −0.39   0.85 ]
-bright   [  0.66   0.24  |  −1.61  −0.83 ]
+the      [  0.61   1.78  |   2.19   0.27 ]
+next     [  0.29   1.19  |   2.22   0.19 ]
+day      [  0.72   1.11  |   0.37   0.42 ]
+is       [  0.19   0.90  |   1.76   0.21 ]
+bright   [  0.34   0.33  |   2.06   0.15 ]
 ```
 
 The output is `5 × 4`, the same shape single-head attention produced, but its two halves were built from two different views of the sentence.
@@ -115,6 +143,13 @@ single-head scores = head 1 scores + head 2 scores
 
 A dot product over 4 dimensions is just the dot product over the first 2 plus the dot product over the last 2.
 
+```python
+full_scores = Q @ K.T                                       # one head of width 4
+head_1_scores = Q[:, :2] @ K[:, :2].T
+head_2_scores = Q[:, 2:] @ K[:, 2:].T
+torch.allclose(full_scores, head_1_scores + head_2_scores, atol=1e-5)       # True
+```
+
 So the only real difference is **where the softmax is applied**:
 
 | | What happens |
@@ -122,7 +157,7 @@ So the only real difference is **where the softmax is applied**:
 | Single head | add the partial scores together, then **one** softmax |
 | Multi-head | a **separate** softmax on each partial score |
 
-Adding first lets a strong signal in one part drown out the other. Keeping them apart lets each part pick its own winners. That is the whole trick.
+Adding first lets the two parts cancel or drown each other out, which is what blurred the row of `bright` above. Keeping them apart lets each part pick its own winners. That is the whole trick.
 
 ### The trade-off
 
@@ -277,7 +312,19 @@ attn = MultiHeadAttention(d_in=6, d_out=6, context_length=3, num_heads=2)
 attn(batch).shape                   # torch.Size([2, 3, 6])
 ```
 
-Fed the weights of the worked example, the `context` tensor just before `out_proj` is exactly the merged matrix above.
+Given the weights of the worked example, the module reproduces the merged matrix above. The output projection is set to the identity for the comparison, since the worked example stops before it:
+
+```python
+attn = MultiHeadAttention(d_in=8, d_out=4, context_length=5, num_heads=2)
+with torch.no_grad():
+    attn.W_query.weight.copy_(W_Q.T)          # nn.Linear stores its matrix as (out, in), hence .T
+    attn.W_key.weight.copy_(W_K.T)
+    attn.W_value.weight.copy_(W_V.T)
+    attn.out_proj.weight.copy_(torch.eye(4))  # identity: leave the merged heads unchanged
+    attn.out_proj.bias.zero_()
+
+torch.allclose(attn(X.unsqueeze(0))[0], context, atol=1e-6)     # True
+```
 
 About 30 lines, and this is the core of every GPT-style model. Production code usually replaces steps 5 to 7 with one call to `torch.nn.functional.scaled_dot_product_attention`, which does the same math with faster kernels (FlashAttention).
 
@@ -322,7 +369,12 @@ The same happens in other trained transformers. Below, two heads process the wor
 
 ## What comes next
 
-Multi-head attention is the attention used in every GPT model. Its cost shows up at inference: generating each new token needs the keys and values of all earlier tokens, in every head of every layer.
+Multi-head attention is the attention used in every GPT model. Two things are still open.
+
+**Order.** Nothing in this layer knows which token came first. [Positional encoding](../positional_encoding/intro.md) covers how position is supplied, from the original sinusoidal scheme to the rotary encoding (RoPE) that current models apply to the queries and keys inside this layer.
+
+**Cost at inference.** Generating each new token needs the keys and values of all earlier tokens, in every head of every layer.
 
 - The [**KV cache**](../../01_llm_inference/02_kv_cache.md) stores them so they are computed only once. It trades memory for speed, and that memory becomes the bottleneck for long contexts.
-- **Multi-head latent attention (MLA)**, DeepSeek's change to this layer, compresses what is cached so the KV cache takes far less memory.
+- [**Multi-query and grouped-query attention**](../../01_llm_inference/attention_variants/intro.md) shrink the cache by letting heads share keys and values.
+- [**Multi-head latent attention (MLA)**](../../01_llm_inference/attention_variants/03_mla.md), DeepSeek's change to this layer, compresses what is cached so the KV cache takes far less memory.

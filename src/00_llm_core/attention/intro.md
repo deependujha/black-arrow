@@ -5,11 +5,11 @@
 It is the only place in the model where a token learns anything about its neighbours. Everything else (the FFN, the layer norms) works on one token at a time.
 
 ```text
-X  (tokens × d)        input embeddings: each row knows only its own token
+X  (tokens × d)    input embeddings: each row knows only its own token
       │
       ▼   attention
       │
-Z  (tokens × d)        context vectors: each row also knows about the tokens before it
+Z  (tokens × d)    context vectors: each row also knows about the tokens before it
 ```
 
 For where this sits in the full model, see [Journey of a token](../01_journey_of_token.md).
@@ -50,7 +50,7 @@ Pages 2 to 4 reuse the same toy setup, so the numbers carry over from page to pa
 - input dimension `d_in = 8`, output dimension `d_out = 4`
 - weights are random and untrained, so the numbers show the mechanics, not meaning
 
-All the numbers in the worked examples were computed by running the code on these pages.
+The example is built by [five lines of code](./02_self_attention.md#setup) with a fixed random seed. Every number in the worked examples is the output of the code on these pages, so all of it can be reproduced.
 
 ## Vocabulary
 
@@ -79,7 +79,7 @@ All the numbers in the worked examples were computed by running the code on thes
 | 2014 | [Bahdanau attention](https://arxiv.org/abs/1409.0473) (Bahdanau, Cho, Bengio) | The decoder looks back at every encoder state. First attention mechanism |
 | 2017 | [Attention Is All You Need](https://arxiv.org/abs/1706.03762) (Vaswani et al.) | The Transformer: drops the RNN, keeps attention. Scaled dot-product and multi-head attention |
 | 2018 | [GPT](https://cdn.openai.com/research-covers/language-unsupervised/language_understanding_paper.pdf) (Radford et al.) | Decoder-only transformer with causal attention, trained on next-token prediction |
-| 2024 | [DeepSeek-V2](https://arxiv.org/abs/2405.04434) | Multi-head latent attention (MLA), which shrinks the KV cache |
+| 2024 | [DeepSeek-V2](https://arxiv.org/abs/2405.04434) | [Multi-head latent attention](../../01_llm_inference/attention_variants/03_mla.md) (MLA), which shrinks the KV cache |
 
 ## Source
 
@@ -92,6 +92,11 @@ These notes follow five lectures of Vizuara's [Build DeepSeek from Scratch](http
 5. [Multi-Head Attention Handwritten from Scratch](https://www.youtube.com/watch?v=rvsEW-EsD-Y)
 
 Where a lecture is loose or a paper says something more precise, the notes follow the paper and mark it with **Note**.
+
+## Where to go next
+
+- [Positional encoding](../positional_encoding/intro.md): attention has no sense of order. This is how position is supplied.
+- [KV cache](../../01_llm_inference/02_kv_cache.md) and [Shrinking the KV cache](../../01_llm_inference/attention_variants/intro.md): what attention costs when a model generates text, and the variants (MQA, GQA, MLA) built to reduce that cost.
 
 Further reading:
 

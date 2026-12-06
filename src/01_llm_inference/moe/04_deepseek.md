@@ -10,6 +10,10 @@ DeepSeek did not invent MoE. It found three weaknesses in the standard design an
 
 DeepSeek-V2 uses the first two. DeepSeek-V3 uses all three.
 
+<img src="images/deepseekmoe_three_designs.svg" alt="Three MoE layers side by side. (a) Conventional top-2 routing: a router picks 2 of N large experts. (b) Fine-grained expert segmentation: 2N smaller experts, the router picks 4. (c) Shared expert isolation: one expert is always active for every token and bypasses the router, which picks 3 of the remaining experts." style="background: #fff; padding: 8px; border-radius: 6px;">
+
+*Image: Dai et al., [DeepSeekMoE](https://arxiv.org/abs/2401.06066), Figure 2. The number of expert parameters and the compute per token are the same in all three.*
+
 ## Two problems with few experts
 
 Older MoE models used a small number of large experts, typically 8 or 16 per layer. The DeepSeekMoE paper names two consequences.
@@ -38,14 +42,28 @@ After:   m = 4
 
 Total parameters and compute per token stay the same: `m` times as many experts, each `1/m` the size.
 
+The layer's formula keeps its shape, only the counts change. For token `t` with input `u_t`:
+
+$$
+h\_t = \sum\_{i=1}^{mN} g\_{i,t} \\, \text{FFN}\_i(u\_t) + u\_t \qquad g\_{i,t} = \begin{cases} s\_{i,t} & \text{if } s\_{i,t} \text{ is among the } mK \text{ largest} \\\\ 0 & \text{otherwise} \end{cases}
+$$
+
+| Symbol | Meaning |
+|---|---|
+| `u_t` | the input of the MoE layer for token `t`. The `+ u_t` is the skip connection |
+| `s_{i,t}` | the **affinity** of token `t` for expert `i`: the router's score |
+| `g_{i,t}` | the **gate**: the affinity if the expert is chosen, otherwise 0 |
+
 What changes is how finely knowledge can be divided:
 
 - More experts means each one can cover a narrower slice of knowledge.
 - A token is served by a *combination* of small experts, and there are far more combinations to choose from.
 
-```text
-16 choose 2 =           120 combinations
-64 choose 8 = 4,426,165,368 combinations
+```python
+import math
+
+math.comb(16, 2)        # 120             ways to pick 2 experts of 16
+math.comb(64, 8)        # 4,426,165,368   ways to pick 8 experts of 64
 ```
 
 ## Shared expert isolation
@@ -83,13 +101,13 @@ Experts are split into two groups:
 
 Because the shared experts hold the common knowledge, the routed experts do not need their own copies and are free to specialise.
 
-The output is a plain sum: shared experts unweighted, routed experts weighted by their gates, plus the residual.
+The output is a plain sum: shared experts unweighted, routed experts weighted by their gates, plus the skip connection. With `N_s` shared and `N_r` routed experts:
 
-```text
-h_t = Σ_{i ∈ shared} FFN_i(u_t)  +  Σ_{i ∈ routed} g_{i,t} · FFN_i(u_t)  +  u_t
-```
+$$
+h\_t = u\_t + \sum\_{i=1}^{N\_s} \text{FFN}^{(s)}\_i(u\_t) + \sum\_{i=1}^{N\_r} g\_{i,t} \\, \text{FFN}^{(r)}\_i(u\_t)
+$$
 
-To keep compute constant, each shared expert replaces one routed slot. With `K_s` shared experts, the router picks `m·K − K_s` routed experts.
+To keep compute constant, each shared expert replaces one routed slot. With `N_s` shared experts, the router picks `m·K − N_s` routed experts.
 
 ### The three designs side by side
 
@@ -107,9 +125,9 @@ All three have the same expert parameters and the same compute per token.
 
 The [load balancing loss](./03_balancing.md#load-balancing-loss) is added to the training loss:
 
-```text
-L_total = L_next_token + λ · N · Σ f_i · P_i
-```
+$$
+L\_{\text{total}} = L\_{\text{next token}} + \lambda \cdot N \cdot \sum\_{i} f\_i P\_i
+$$
 
 The two terms want different things. One measures how well the model predicts the next token. The other measures how evenly tokens are spread. Their gradients interfere.
 
@@ -159,16 +177,16 @@ E3: 2.67 − 4 = −1.33    overloaded
 
 **4. Update each expert's bias.** Every bias starts at 0.
 
-```text
-b_i ← b_i + u · sign(violation_i)
-```
+$$
+b\_i \leftarrow b\_i + \gamma \cdot \text{sign}\big(\overline{\text{load}} - \text{load}\_i\big)
+$$
 
-`u` is a small constant, the bias update speed. Only the sign of the violation is used, so every update is a step of fixed size.
+`γ` is a small constant, the **bias update speed**. Only the sign of the violation is used, so every update is a step of fixed size.
 
 ```text
-E1: b1 ← b1 + u      underloaded, raise
-E2: b2 ← b2 + u      underloaded, raise
-E3: b3 ← b3 − u      overloaded,  lower
+E1: b1 ← b1 + γ      underloaded, raise
+E2: b2 ← b2 + γ      underloaded, raise
+E3: b3 ← b3 − γ      overloaded,  lower
 ```
 
 **5. Add the bias to the router scores** on the next step, before top-k.
@@ -182,6 +200,81 @@ scores[t, i] + b_i    →    top-k    →    selected experts
 
 This repeats every training step. It is a feedback loop: whichever expert is overloaded is pushed down a little, until loads even out.
 
+Steps 1 to 4 in code:
+
+```python
+import torch
+
+load = torch.tensor([2.0, 2.0, 4.0])                # tokens routed to E1, E2, E3
+violation = load.mean() - load                      # [ 0.67,  0.67, -1.33]
+gamma = 0.001
+bias = torch.zeros(3) + gamma * torch.sign(violation)
+bias                                                # [ 0.001,  0.001, -0.001]
+```
+
+### The gate in DeepSeek-V3
+
+V3 writes the whole gate as three formulas. `e_i` is the router's weight vector for expert `i`, which the paper calls its **centroid**:
+
+$$
+s\_{i,t} = \text{Sigmoid}(u\_t \cdot e\_i) \qquad g^{\prime}\_{i,t} = \begin{cases} s\_{i,t} & \text{if } s\_{i,t} + b\_i \text{ is among the } K\_r \text{ largest of } \\{ s\_{j,t} + b\_j \\} \\\\ 0 & \text{otherwise} \end{cases} \qquad g\_{i,t} = \frac{g^{\prime}\_{i,t}}{\sum\_{j} g^{\prime}\_{j,t}}
+$$
+
+Three things to read off:
+
+- The affinity is a **sigmoid** per expert, not a softmax across experts. Each expert is scored on its own.
+- The bias appears **only in the condition**. It decides which experts are chosen. The gate value that multiplies an expert's output comes from the original score `s`, without the bias.
+- The gates are normalised over the **chosen** experts, so they sum to 1.
+
+```python
+def deepseek_v3_gate(u, centroids, bias, top_k):
+    """u: (tokens, d) inputs. centroids: (experts, d) router weights. bias: (experts,).
+
+    Returns the gate of each chosen expert, and which experts were chosen.
+    """
+    scores = torch.sigmoid(u @ centroids.T)                # s: affinity of each token to each expert
+    indices = (scores + bias).topk(top_k, dim=-1).indices  # the bias only decides WHO is chosen
+    chosen = scores.gather(-1, indices)                    # gate values use the ORIGINAL scores
+    gates = chosen / chosen.sum(dim=-1, keepdim=True)      # normalise over the chosen experts
+    return gates, indices
+```
+
+### Watching it balance
+
+A router that is deliberately broken: it strongly prefers expert 0 and avoids expert 1. No loss, no gradient, only the bias update:
+
+```python
+torch.manual_seed(0)
+num_experts, top_k, d, tokens = 16, 4, 32, 1024
+centroids = torch.randn(num_experts, d) * 0.3
+centroids[0] += 0.25                  # a router that strongly prefers expert 0 ...
+centroids[1] -= 0.25                  # ... and avoids expert 1
+bias = torch.zeros(num_experts)
+gamma = 0.01                          # bias update speed
+
+for step in range(401):
+    u = torch.randn(tokens, d) + 0.5  # a fresh batch of tokens
+    gates, indices = deepseek_v3_gate(u, centroids, bias, top_k)
+    load = torch.bincount(indices.flatten(), minlength=num_experts).float()
+    if step in (0, 50, 400):
+        print(f"step {step:3d}: busiest {int(load.max()):4d}   idlest {int(load.min()):4d}")
+    bias += gamma * torch.sign(load.mean() - load)  # overloaded: down, underloaded: up
+```
+
+```text
+step   0: busiest  868   idlest   20
+step  50: busiest  277   idlest  223
+step 400: busiest  302   idlest  226
+```
+
+A fair share is `1024 × 4 / 16 = 256` tokens. Within 50 steps the busiest expert drops from 868 to 277 and the idlest rises from 20 to 223.
+
+<img src="images/loss_free_balancing_convergence.png" alt="Line chart over 400 training steps. The busiest expert starts at 868 tokens and falls to about 300 within 40 steps. The idlest expert starts at 20 tokens and rises to about 220. Both then stay close to the fair share of 256 tokens." style="background: #fff; padding: 8px; border-radius: 6px;">
+
+*Image: own plot of the run above.*
+
+The loads do not settle exactly on 256. Every update moves a bias by the fixed step `γ`, so they keep wobbling around the target. A smaller `γ` wobbles less and converges more slowly.
+
 ### Why it works better
 
 - No balance term in the loss, so **no interfering gradients**. The loss is pure next-token prediction.
@@ -191,10 +284,11 @@ DeepSeek reported both better model quality *and* better load balance than with 
 
 > **Note:** details from the V3 paper that the lecture skips.
 >
-> - The bias is used **only to select** experts. The gate weight that multiplies an expert's output comes from the original score, without the bias.
-> - V3 computes scores with a **sigmoid** per expert, then normalises over the selected experts. V2 used a softmax.
-> - V3 still keeps a tiny *sequence-wise* balance loss (`α = 0.0001`) to prevent extreme imbalance inside a single sequence. So it is nearly, not completely, loss-free.
+> - V2 computed the affinity with a softmax over all experts and used it as the gate without renormalising. The sigmoid and the normalisation over the chosen experts are new in V3.
+> - V3 still keeps a tiny *sequence-wise* balance loss, `α · Σ f_i P_i` with `α = 0.0001`, to prevent extreme imbalance inside a single sequence. So it is nearly, not completely, loss-free.
+> - V3 used `γ = 0.001` for most of training and `γ = 0` (frozen biases) for the last 500B tokens.
 > - The method was first published separately as [Loss-Free Balancing](https://arxiv.org/abs/2410.19133) (Oct 2024).
+> - The released code adds two things on top: each token may only use experts from 4 of 8 groups (to limit communication between machines), and the gates are multiplied by a constant `route_scale = 2.5`.
 
 ## Results
 
@@ -229,15 +323,18 @@ Easy to mix up:
 
 ## Configurations in the released models
 
-From the papers, not the lectures:
+From the papers and the published model configurations, not the lectures:
 
 | | DeepSeek-V2 | DeepSeek-V3 |
 |---|---|---|
 | Shared experts per layer | 2 | 1 |
 | Routed experts per layer | 160 | 256 |
 | Routed experts active per token | 6 | 8 |
+| Hidden size of one expert | 1,536 | 2,048 |
+| Layers with a plain FFN instead of MoE | the first 1 of 60 | the first 3 of 61 |
 | Total parameters | 236B | 671B |
 | Active parameters per token | 21B | 37B |
+| Affinity score | softmax | sigmoid |
 | Load balancing | auxiliary losses | bias-based, loss-free |
 
 Both models activate under 10% of their parameters per token.

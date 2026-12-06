@@ -48,6 +48,14 @@ G (4×3)                              gating weights, each row sums to 1
 Y[t] = Σ over chosen experts  G[t, i] × O_i[t]        Y is 4×8
 ```
 
+The same pipeline as formulas, for one token `x`:
+
+$$
+h(x) = x \\, W\_r \qquad g(x) = \text{softmax}\big(\text{TopK}(h(x), k)\big) \qquad y = \sum\_{i=1}^{N} g\_i(x) \\, E\_i(x)
+$$
+
+`TopK` keeps the `k` largest entries of `h` and replaces the others by `−∞`, so their gates are exactly 0 and their experts drop out of the sum.
+
 ### 1. Router
 
 The router is a trainable matrix `W_r` of shape `d × N`, here `8 × 3`.
@@ -72,9 +80,9 @@ This step answers *which experts*. It is where sparsity happens.
 
 Replace every value that was not kept with `−∞`, then apply softmax across each row.
 
-```text
-softmax(x)_i = exp(x_i) / Σ_j exp(x_j)
-```
+$$
+\text{softmax}(x)\_i = \frac{e^{x\_i}}{\sum\_j e^{x\_j}}
+$$
 
 - `exp(−∞) = 0`, so dropped experts get weight exactly 0.
 - The kept values become positive and sum to 1.
@@ -93,7 +101,16 @@ Stack the rows and you have the `4 × 8` output.
 
 ## Worked example
 
-Suppose masking and softmax produce this gating matrix. The rest of the MoE pages reuse it.
+Suppose the router produces these logits:
+
+| Token | E1 | E2 | E3 |
+|---|---|---|---|
+| `The` | 0.50 | **1.79** | **1.39** |
+| `next` | **2.20** | −1.00 | **0.00** |
+| `day` | 0.20 | **1.39** | **1.79** |
+| `is` | **1.00** | −0.50 | **1.00** |
+
+The two largest values of each row are in bold. Masking the others and applying softmax gives the gating matrix. The rest of the MoE pages reuse it.
 
 | Token | E1 | E2 | E3 |
 |---|---|---|---|
@@ -101,6 +118,8 @@ Suppose masking and softmax produce this gating matrix. The rest of the MoE page
 | `next` | 0.9 | 0 | 0.1 |
 | `day` | 0 | 0.4 | 0.6 |
 | `is` | 0.5 | 0 | 0.5 |
+
+For example, row `next`: the kept logits are 2.20 and 0.00, and `softmax(2.20, 0.00) = (0.90, 0.10)`.
 
 Read a **row** to see how one token is handled:
 
@@ -120,12 +139,69 @@ Each `Y[t]` is a vector of 8 numbers. Together they form the `4 × 8` output.
 
 Read a **column** to see how one expert is used across the batch. `E3` receives all four tokens, `E1` and `E2` receive two each. That imbalance is the subject of the [next page](./03_balancing.md).
 
+## In code
+
+The four steps on the worked example:
+
+```python
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+logits = torch.tensor([[0.50,  1.79, 1.39],     # The
+                       [2.20, -1.00, 0.00],     # next
+                       [0.20,  1.39, 1.79],     # day
+                       [1.00, -0.50, 1.00]])    # is         step 1: what X · W_r produced
+top_k = 2
+
+top_values, top_indices = logits.topk(top_k, dim=-1)                                  # step 2
+masked = torch.full_like(logits, float("-inf")).scatter(-1, top_indices, top_values)  # step 3
+G = F.softmax(masked, dim=-1)
+```
+
+```text
+masked                                   G
+[[ -inf,  1.79,  1.39],                  [[0.00, 0.60, 0.40],
+ [ 2.20,  -inf,  0.00],                   [0.90, 0.00, 0.10],
+ [ -inf,  1.39,  1.79],                   [0.00, 0.40, 0.60],
+ [ 1.00,  -inf,  1.00]]                   [0.50, 0.00, 0.50]]
+```
+
+Step 4 can be done in two ways. The **dense** way follows the explanation above literally: run every expert on every token, then weight. The **sparse** way gives each expert only the tokens routed to it:
+
+```python
+torch.manual_seed(0)
+d, num_experts = 8, 3
+X = torch.randn(4, d)
+experts = nn.ModuleList(
+    nn.Sequential(nn.Linear(d, 4 * d), nn.ReLU(), nn.Linear(4 * d, d)) for _ in range(num_experts)
+)
+
+# dense: 4 tokens x 3 experts = 12 expert evaluations, a third of them multiplied by zero
+O = torch.stack([expert(X) for expert in experts], dim=1)      # (4, 3, 8)
+Y_dense = (G.unsqueeze(-1) * O).sum(dim=1)                     # (4, 8)
+
+# sparse: 4 tokens x 2 experts = 8 expert evaluations
+Y_sparse = torch.zeros(4, d)
+for i, expert in enumerate(experts):
+    rows = (top_indices == i).any(dim=-1)  # which tokens chose expert i
+    if rows.any():
+        Y_sparse[rows] += G[rows, i].unsqueeze(1) * expert(X[rows])
+
+torch.allclose(Y_dense, Y_sparse, atol=1e-6)                   # True
+```
+
+Both give the same `Y`. Only the sparse form saves work, and the saving grows with the number of experts: with 64 experts and `k = 2`, the dense form would do 32 times more expert evaluations than needed.
+
+The full layer as PyTorch modules is on the [code page](./05_code.md).
+
 ## Things to notice
 
-- **Skipped experts never run.** The explanation above computes `O1`, `O2`, `O3` in full for clarity. A real implementation runs each expert only on the tokens routed to it. Otherwise there would be no saving. See the [code](./05_code.md#the-sparse-moe-layer).
+- **Skipped experts never run.** A real implementation is the sparse form. Otherwise there would be no saving.
 - **The router is cheap.** It is one `d × N` matrix, tiny next to the experts.
 - **Top-k is not differentiable, the weights are.** Gradients flow through the softmax weights of the chosen experts into `W_r`, and through the chosen experts themselves. An expert that is not chosen gets no gradient from that token.
 - **Routing is per token.** Two tokens in the same sentence can use completely different experts.
+- **Variants differ in the gate.** This page renormalises over the chosen experts (softmax after masking), as in the 2017 paper and the lectures. Other designs take the softmax over **all** experts and keep the chosen values as they are, or use a sigmoid per expert ([DeepSeek-V3](./04_deepseek.md)).
 
 > **Note:** the second lecture calls the top-k step "load balancing". It is better called sparse routing. Load balancing means keeping the experts evenly used, which top-k does nothing to ensure.
 

@@ -20,6 +20,19 @@ The input `X` is a `5 × 8` matrix, one row per token.
 
 `d_out` is a free choice. It is 4 here only to show that it can differ from `d_in`. In real models the attention layer as a whole returns the same width it received (768 in, 768 out for GPT-2 small).
 
+In code:
+
+```python
+import torch
+
+torch.manual_seed(235)
+tokens = ["the", "next", "day", "is", "bright"]
+X = torch.randn(5, 8)                       # input embeddings: 5 tokens, d_in = 8
+W_Q, W_K, W_V = torch.randn(3, 8, 4) * 0.5  # three projection matrices, each d_in × d_out
+```
+
+The embeddings and the weights are random. Nothing is trained. Running the code on this page reproduces every number of the worked example, here and on the next two pages.
+
 ## The pipeline
 
 ```text
@@ -46,6 +59,10 @@ Three trainable matrices, each of shape `d_in × d_out` (`8 × 4`):
 Q = X · W_Q        (5×8) · (8×4) = (5×4)
 K = X · W_K        (5×8) · (8×4) = (5×4)
 V = X · W_V        (5×8) · (8×4) = (5×4)
+```
+
+```python
+Q, K, V = X @ W_Q, X @ W_K, X @ W_V             # each (5, 4)
 ```
 
 - Row `i` of each result belongs to token `i`.
@@ -87,6 +104,10 @@ A search engine returns the best match. Attention is a **soft** lookup: every ke
 scores = Q · Kᵀ        (5×4) · (4×5) = (5×5)
 ```
 
+```python
+scores = Q @ K.T                                # (5, 5)
+```
+
 `K` is transposed so the shapes line up. Entry `[i, j]` is the dot product of query `i` with key `j`.
 
 This dot product `q · k` is the **attention score**. Other names for the same thing: **alignment score** (from the translation papers) and **attention logit** (because it is the raw input to a softmax). It measures how well a query and a key line up: the higher the score, the more relevant that key is to that query.
@@ -98,17 +119,17 @@ For our example:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
-| **the** | −2.67 | 0.88 | −6.20 | −3.01 | −3.43 |
-| **next** | 1.35 | −0.01 | 3.65 | −2.10 | 0.81 |
-| **day** | −4.11 | 0.07 | −11.07 | −4.46 | −5.36 |
-| **is** | 0.60 | −0.02 | 1.26 | −1.94 | 0.26 |
-| **bright** | −5.72 | 3.66 | −11.29 | −2.99 | −6.19 |
+| **the** | −1.92 | −2.61 | −0.53 | 3.38 | −5.24 |
+| **next** | 1.05 | −0.41 | 3.99 | 2.08 | −7.68 |
+| **day** | 1.20 | −0.37 | 2.28 | 2.20 | −4.45 |
+| **is** | 0.93 | 1.20 | −1.22 | −0.92 | 2.52 |
+| **bright** | 0.15 | 0.80 | 0.52 | −1.05 | −1.58 |
 
-Read row 2: when `next` is the query, its highest score is with `day` (3.65).
+Read row 2: when `next` is the query, its highest score is with `day` (3.99).
 
 Two things to notice:
 
-- **The matrix is not symmetric.** `next → day` is 3.65 but `day → next` is 0.07. That is the effect of using different matrices for queries and keys.
+- **The matrix is not symmetric.** `next → day` is 3.99 but `day → next` is −0.37. That is the effect of using different matrices for queries and keys.
 - **Scores are not weights yet.** They can be negative and a row does not sum to anything meaningful. We cannot say "`next` gives 40% of its attention to `day`".
 
 ### 3. Attention weights
@@ -119,6 +140,12 @@ Two operations get us there:
 
 ```text
 weights = softmax(scores / √d_k)        applied to each row separately
+```
+
+```python
+d_k = K.shape[-1]                               # 4
+weights = torch.softmax(scores / d_k ** 0.5, dim=-1)
+weights.sum(dim=-1)                             # [1, 1, 1, 1, 1]
 ```
 
 **Softmax** turns a row of numbers into positive numbers that sum to 1:
@@ -132,22 +159,22 @@ $$
 Row `next`, step by step:
 
 ```text
-scores        [ 1.35  −0.01   3.65  −2.10   0.81 ]
-÷ 2           [ 0.68  −0.01   1.83  −1.05   0.41 ]
-softmax       [ 0.18   0.09   0.56   0.03   0.14 ]      sums to 1
+scores        [ 1.05  −0.41   3.99   2.08  −7.68 ]
+÷ 2           [ 0.53  −0.20   2.00   1.04  −3.84 ]
+softmax       [ 0.13   0.06   0.58   0.22   0.00 ]      sums to 1
 ```
 
 The full weight matrix:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
-| **the** | 0.12 | 0.69 | 0.02 | 0.10 | 0.08 |
-| **next** | 0.18 | 0.09 | 0.56 | 0.03 | 0.14 |
-| **day** | 0.10 | 0.77 | 0.00 | 0.08 | 0.05 |
-| **is** | 0.24 | 0.17 | 0.33 | 0.07 | 0.20 |
-| **bright** | 0.01 | 0.95 | 0.00 | 0.03 | 0.01 |
+| **the** | 0.06 | 0.04 | 0.11 | 0.78 | 0.01 |
+| **next** | 0.13 | 0.06 | 0.58 | 0.22 | 0.00 |
+| **day** | 0.20 | 0.09 | 0.35 | 0.34 | 0.01 |
+| **is** | 0.20 | 0.23 | 0.07 | 0.08 | 0.43 |
+| **bright** | 0.22 | 0.30 | 0.26 | 0.12 | 0.09 |
 
-Now row 2 has a clear reading: `next` puts 56% of its attention on `day`, 18% on `the`, 14% on `bright`, and so on.
+Now row 2 has a clear reading: `next` puts 58% of its attention on `day`, 22% on `is`, 13% on `the`, and so on.
 
 | | Attention scores | Attention weights |
 |---|---|---|
@@ -163,28 +190,42 @@ The values come in only now.
 Z = weights · V        (5×5) · (5×4) = (5×4)
 ```
 
+```python
+Z = weights @ V                                 # (5, 4): one context vector per token
+```
+
 Row `i` of `Z` is the **weighted sum of all value vectors**, using row `i` of the weights:
 
 ```text
-Z[next] = 0.18·V[the] + 0.09·V[next] + 0.56·V[day] + 0.03·V[is] + 0.14·V[bright]
+Z[next] = 0.13·V[the] + 0.06·V[next] + 0.58·V[day] + 0.22·V[is] + 0.00·V[bright]
 ```
 
 With the actual numbers:
 
 ```text
           weight      value vector
-the        0.18  ×  [ −0.10  −0.28   0.52   1.03 ]
-next       0.09  ×  [  0.66   0.23  −1.81  −0.19 ]
-day        0.56  ×  [ −0.63  −0.15   0.02   1.60 ]
-is         0.03  ×  [  1.16   2.14  −2.84  −2.62 ]
-bright     0.14  ×  [  0.14   1.11  −0.28   1.18 ]
+the        0.13  ×  [  0.61   1.78   2.19   0.27 ]
+next       0.06  ×  [ −0.29   0.11   2.26   0.06 ]
+day        0.58  ×  [  1.58   0.40  −0.51   0.55 ]
+is         0.22  ×  [ −0.97   1.78   1.26   0.13 ]
+bright     0.00  ×  [ −1.40  −1.70   2.35  −1.66 ]
                     ────────────────────────────────
-Z[next]          =  [ −0.26   0.11  −0.19   1.15 ]
+Z[next]          =  [  0.76   0.87   0.43   0.38 ]
 ```
 
-`Z[next]` is dominated by `day`'s value vector, because `day` got most of the weight. That is the whole mechanism: **each token's output is a blend of every token's value, in proportion to the attention weights.**
+More than half of `Z[next]` comes from `day`'s value vector, because `day` got most of the weight. `bright` contributes nothing. That is the whole mechanism: **each token's output is a blend of every token's value, in proportion to the attention weights.**
 
 **Why a separate value vector?** The key decides *whether* a token gets attention. The value decides *what it hands over* once it does. Those are different jobs, so they get different projections.
+
+### The four steps for one token
+
+The same computation written for a single token `i`, which is the form the later pages build on:
+
+$$
+z_i = \sum_{j} \alpha_{ij} \\, v_j \qquad \alpha_{ij} = \frac{\exp\big(q_i \cdot k_j / \sqrt{d_k}\big)}{\sum_{l} \exp\big(q_i \cdot k_l / \sqrt{d_k}\big)} \qquad q_i = x_i W_Q \quad k_j = x_j W_K \quad v_j = x_j W_V
+$$
+
+`α_ij` is the attention weight: how much of token `j` goes into token `i`.
 
 ## Why divide by √d_k
 
@@ -195,17 +236,22 @@ There are two ways to see it. They are the same argument from two sides.
 Softmax exaggerates differences, and the larger the inputs, the more it exaggerates:
 
 ```text
-x          = [ 0.1  −0.2   0.3  −0.2   0.5 ]     softmax → [ 0.19  0.14  0.24  0.14  0.29 ]
-x × 8      = [ 0.8  −1.6   2.4  −1.6   4.0 ]     softmax → [ 0.03  0.00  0.16  0.00  0.80 ]
+x      = [ 0.1  −0.2   0.3  −0.2   0.5 ]   softmax → [ 0.19  0.14  0.24  0.14  0.29 ]
+x × 8  = [ 0.8  −1.6   2.4  −1.6   4.0 ]   softmax → [ 0.03  0.00  0.16  0.00  0.80 ]
 ```
 
 Same numbers, same order, only the scale changed. With large inputs, almost all the weight lands on one entry.
 
 Our example shows it too. For the row `next`:
 
+```python
+torch.softmax(scores[1], dim=-1)                # without scaling
+torch.softmax(scores[1] / 2, dim=-1)            # with scaling
+```
+
 ```text
-without scaling    [ 0.08  0.02  0.84  0.00  0.05 ]      84% on one token
-with scaling       [ 0.18  0.09  0.56  0.03  0.14 ]      attention is spread out
+without scaling    [ 0.04  0.01  0.82  0.12  0.00 ]      82% on one token
+with scaling       [ 0.13  0.06  0.58  0.22  0.00 ]      attention is spread out
 ```
 
 A peaky softmax is bad for training:
@@ -234,10 +280,18 @@ Dividing by `√d_k` divides the variance by `d_k`, which brings it back to 1 wh
 
 An experiment with 100,000 random query-key pairs confirms it:
 
+```python
+torch.manual_seed(0)
+for d_k in (5, 100):
+    q, k = torch.randn(2, 100_000, d_k)
+    dots = (q * k).sum(dim=-1)                  # 100,000 dot products
+    print(d_k, round(dots.var().item(), 2), round((dots / d_k ** 0.5).var().item(), 2))
+```
+
 | `d_k` | Variance of `q · k` | Variance of `q · k / √d_k` |
 |---|---|---|
-| 5 | 5.03 | 1.01 |
-| 100 | 100.54 | 1.01 |
+| 5 | 5.00 | 1.00 |
+| 100 | 99.97 | 1.00 |
 
 **Note:** the lecture says the variance scales with the *square root* of the dimension. As the table shows, the variance scales with the dimension itself. It is the **standard deviation** that scales with the square root, and that is why the divisor is `√d_k` and not `d_k`.
 
@@ -248,13 +302,14 @@ So scaling keeps the scores in the same range for every model size. Without it, 
 - **Everything is computed at once.** There is no loop over tokens. The whole layer is a few matrix multiplications, which is exactly what GPUs are good at. An RNN has to go token by token.
 - **Any two tokens are one step apart.** Token 1 and token 1,000 interact directly. In an RNN the information has to survive 999 hops.
 - **Cost grows with the square of the length.** The score matrix is `n × n`. Doubling the context makes attention 4× more expensive. This is the price of the previous point.
-- **It has no sense of order.** Shuffle the input rows and the output rows are shuffled the same way, with identical values. Nothing in the math knows which token came first. This is why position has to be injected separately, with [positional embeddings](../01_journey_of_token.md#step-3-positional-embedding).
+- **It has no sense of order.** Shuffle the input rows and the output rows are shuffled the same way, with identical values. Nothing in the math knows which token came first. This is why position has to be injected separately, with a [positional encoding](../positional_encoding/intro.md).
 - **Parameters:** three matrices of `d_in × d_out`. The softmax and the scaling have none.
 
 ## Code
 
+The four steps as a PyTorch module:
+
 ```python
-import torch
 import torch.nn as nn
 
 
@@ -285,6 +340,17 @@ attn(x).shape                       # torch.Size([5, 4])
 - **`dim=-1`** applies softmax along each row, so each query's weights sum to 1.
 - **`keys.shape[-1]`** is `d_k`.
 
+Given the weights of the worked example, the module returns the same `Z`:
+
+```python
+with torch.no_grad():
+    attn.W_query.weight.copy_(W_Q.T)  # nn.Linear stores its matrix as (out, in), hence .T
+    attn.W_key.weight.copy_(W_K.T)
+    attn.W_value.weight.copy_(W_V.T)
+
+torch.allclose(attn(X), Z, atol=1e-6)       # True
+```
+
 ## What trained attention looks like
 
 In a trained model the weights carry meaning. Below, one attention head of a trained transformer is processing the word `it`:
@@ -297,6 +363,6 @@ The darkest lines from `it` go to `The animal`. The model has worked out what th
 
 ## What is still missing
 
-This version of self-attention lets every token see every other token, including the ones **after** it. Look at row `the` in the weight table: it puts 69% of its attention on `next`, a token that comes later.
+This version of self-attention lets every token see every other token, including the ones **after** it. Look at row `the` in the weight table: it puts 78% of its attention on `is`, a token that comes three positions later.
 
 For a model whose job is to predict the next token, that is cheating. [Causal attention](./03_causal_attention.md) fixes it.

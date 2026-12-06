@@ -70,6 +70,19 @@ bright        ✓     ✓      ✓     ✓     ✓
 
 There is one constraint: after masking, each row of weights must **still sum to 1**. There are two ways to get there.
 
+The code on this page continues the example of the [previous page](./02_self_attention.md#setup): the same `X`, `W_Q`, `W_K`, `W_V`, and the `scores` and `weights` computed from them.
+
+```python
+import torch
+
+torch.manual_seed(235)
+X = torch.randn(5, 8)                           # the, next, day, is, bright
+W_Q, W_K, W_V = torch.randn(3, 8, 4) * 0.5
+Q, K, V = X @ W_Q, X @ W_K, X @ W_V
+scores = Q @ K.T                                # (5, 5)
+weights = torch.softmax(scores / 2, dim=-1)     # unmasked weights, √d_k = 2
+```
+
 ## Strategy 1: mask the weights, then renormalise
 
 Start from the finished attention weights of the [previous page](./02_self_attention.md#3-attention-weights), set the future entries to zero, and fix the row sums.
@@ -77,13 +90,19 @@ Start from the finished attention weights of the [previous page](./02_self_atten
 Row `is`:
 
 ```text
-attention weights        [ 0.236  0.172  0.328  0.066  0.198 ]     sums to 1
-zero the future          [ 0.236  0.172  0.328  0.066  0     ]     sums to 0.802
-divide by the row sum    [ 0.294  0.215  0.409  0.082  0     ]     sums to 1
+attention weights        [ 0.196  0.225  0.067  0.078  0.435 ]     sums to 1
+zero the future          [ 0.196  0.225  0.067  0.078  0     ]     sums to 0.565
+divide by the row sum    [ 0.346  0.398  0.118  0.138  0     ]     sums to 1
 ```
 
 ```text
-scores → softmax → weights → zero above diagonal → divide by row sum → masked weights
+scores → softmax → weights → zero the future → divide by row sum → masked weights
+```
+
+```python
+keep = torch.tril(torch.ones(5, 5))  # 1 on and below the diagonal, 0 above
+masked = weights * keep
+strategy_1 = masked / masked.sum(dim=-1, keepdim=True)
 ```
 
 It works, but it normalises twice: once in the softmax, once in the division.
@@ -98,6 +117,12 @@ Step in earlier. Replace the future **scores** with `−∞`, then run softmax o
 
 *Images: [Jay Alammar, The Illustrated GPT-2](https://jalammar.github.io/illustrated-gpt2/) (CC BY-NC-SA 4.0).*
 
+As a formula, the mask is a matrix `M` that is added to the scores:
+
+$$
+\text{Attention}(Q, K, V) = \text{softmax}\left(\frac{Q K^\top}{\sqrt{d_k}} + M\right) V \qquad M_{ij} = \begin{cases} 0 & \text{if } j \le i \\\\ -\infty & \text{if } j > i \end{cases}
+$$
+
 Why it works: softmax computes `exp(x)` for each entry, and `exp(−∞) = 0`.
 
 - A masked entry contributes 0 to the numerator, so its weight is exactly 0.
@@ -106,15 +131,23 @@ Why it works: softmax computes `exp(x)` for each entry, and `exp(−∞) = 0`.
 Row `is` again (scores already divided by `√d_k = 2`):
 
 ```text
-scaled scores      [ 0.302  −0.009  0.632  −0.969   0.130 ]
-mask               [ 0.302  −0.009  0.632  −0.969    −∞   ]
-softmax            [ 0.294   0.215  0.409   0.082    0    ]
+scaled scores      [ 0.463   0.602  −0.612  −0.461   1.261 ]
+mask               [ 0.463   0.602  −0.612  −0.461    −∞   ]
+softmax            [ 0.346   0.398   0.118   0.138    0    ]
 ```
 
 The result is identical to strategy 1, with a single normalisation:
 
 ```text
 scores → −∞ above diagonal → softmax → masked weights
+```
+
+```python
+future = torch.triu(torch.ones(5, 5), diagonal=1).bool()    # True above the diagonal
+masked_scores = scores.masked_fill(future, float("-inf"))
+causal_weights = torch.softmax(masked_scores / 2, dim=-1)
+
+torch.allclose(causal_weights, strategy_1, atol=1e-6)       # True: both strategies agree
 ```
 
 This is what every implementation does.
@@ -129,33 +162,53 @@ Masked scores:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
-| **the** | −2.67 | −∞ | −∞ | −∞ | −∞ |
-| **next** | 1.35 | −0.01 | −∞ | −∞ | −∞ |
-| **day** | −4.11 | 0.07 | −11.07 | −∞ | −∞ |
-| **is** | 0.60 | −0.02 | 1.26 | −1.94 | −∞ |
-| **bright** | −5.72 | 3.66 | −11.29 | −2.99 | −6.19 |
+| **the** | −1.92 | −∞ | −∞ | −∞ | −∞ |
+| **next** | 1.05 | −0.41 | −∞ | −∞ | −∞ |
+| **day** | 1.20 | −0.37 | 2.28 | −∞ | −∞ |
+| **is** | 0.93 | 1.20 | −1.22 | −0.92 | −∞ |
+| **bright** | 0.15 | 0.80 | 0.52 | −1.05 | −1.58 |
 
 Causal attention weights, `softmax(masked scores / √d_k)`:
 
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
 | **the** | 1.00 | 0 | 0 | 0 | 0 |
-| **next** | 0.66 | 0.34 | 0 | 0 | 0 |
-| **day** | 0.11 | 0.89 | 0.00 | 0 | 0 |
-| **is** | 0.29 | 0.22 | 0.41 | 0.08 | 0 |
-| **bright** | 0.01 | 0.95 | 0.00 | 0.03 | 0.01 |
+| **next** | 0.67 | 0.33 | 0 | 0 | 0 |
+| **day** | 0.31 | 0.14 | 0.54 | 0 | 0 |
+| **is** | 0.35 | 0.40 | 0.12 | 0.14 | 0 |
+| **bright** | 0.22 | 0.30 | 0.26 | 0.12 | 0.09 |
 
 Compare with the unmasked weights on the previous page:
 
 - **Row 1 is always `[1, 0, 0, ...]`.** The first token has nobody else to look at, so its context vector is just its own value vector.
-- **Row `next` changed completely.** It used to put 56% on `day`. Now `day` is hidden, and the attention is shared between `the` and `next`.
+- **Row `next` changed completely.** It used to put 58% on `day`. Now `day` is hidden, and the attention is shared between `the` and `next`.
 - **The last row did not change.** The last token is allowed to see everything.
 
 The context vectors are computed exactly as before: `Z = weights · V`.
 
+```python
+Z = causal_weights @ V                                      # (5, 4)
+```
+
 ### Checking that nothing leaks
 
 A direct test: replace the last token's input embedding with different numbers and see which outputs move.
+
+```python
+def attention(X, causal):
+    Q, K, V = X @ W_Q, X @ W_K, X @ W_V
+    scores = Q @ K.T
+    if causal:
+        scores = scores.masked_fill(future, float("-inf"))
+    return torch.softmax(scores / 2, dim=-1) @ V
+
+
+X_changed = X.clone()
+X_changed[4] = torch.randn(8)                               # a different last token
+
+torch.allclose(attention(X, False)[:4], attention(X_changed, False)[:4])    # False
+torch.allclose(attention(X, True)[:4], attention(X_changed, True)[:4])      # True
+```
 
 | | Outputs of tokens 1 to 4 |
 |---|---|
@@ -183,16 +236,23 @@ Reason: on average a fraction `p` of the total has been removed. Scaling the res
 
 Our causal weights after `nn.Dropout(0.5)`, one random draw:
 
+```python
+torch.manual_seed(0)
+dropout = torch.nn.Dropout(0.5)
+dropout(causal_weights)
+```
+
 | query ↓ / key → | the | next | day | is | bright |
 |---|---|---|---|---|---|
-| **the** | 2.00 | 0 | 0 | 0 | 0 |
-| **next** | 0 | 0 | 0 | 0 | 0 |
-| **day** | 0 | 1.77 | 0.01 | 0 | 0 |
-| **is** | 0.59 | 0 | 0.82 | 0 | 0 |
-| **bright** | 0.02 | 0 | 0 | 0.07 | 0 |
+| **the** | 0 | 0 | 0 | 0 | 0 |
+| **next** | 0 | 0.65 | 0 | 0 | 0 |
+| **day** | 0.63 | 0.29 | 1.08 | 0 | 0 |
+| **is** | 0.69 | 0.80 | 0.24 | 0 | 0 |
+| **bright** | 0.44 | 0 | 0.53 | 0 | 0.19 |
 
+- Every surviving weight is twice its value in the table above: 0.33 became 0.65, 0.54 became 1.08.
 - Rows no longer sum to 1. That is expected during training.
-- Dropout is per element, not per row. "50%" holds on average only. Here row `next` lost everything, and row `the` lost nothing.
+- Dropout is per element, not per row. "50%" holds on average only. Here row `the` lost its only weight, and row `day` lost nothing.
 
 GPT-2 used `p = 0.1`. Most modern LLMs train with no dropout at all.
 
@@ -201,7 +261,6 @@ GPT-2 used `p = 0.1`. Most modern LLMs train with no dropout at all.
 Two changes from the `SelfAttention` class: the mask and the dropout. The input also gains a batch dimension.
 
 ```python
-import torch
 import torch.nn as nn
 
 
@@ -241,6 +300,18 @@ attn(batch).shape                   # torch.Size([2, 6, 2])
 - **`register_buffer`** stores the mask as part of the module without making it a trainable parameter. It then moves to the GPU together with the model (`model.to(device)`), which avoids device-mismatch errors.
 - **`keys.transpose(1, 2)`** replaces `keys.T`: with a batch dimension in front, only the last two dimensions should be swapped.
 - **Order matters:** mask, then scale, then softmax, then dropout. The mask must come before the softmax.
+
+Given the weights of the worked example, the module returns the same context vectors:
+
+```python
+attn = CausalAttention(d_in=8, d_out=4, context_length=5)
+with torch.no_grad():
+    attn.W_query.weight.copy_(W_Q.T)  # nn.Linear stores its matrix as (out, in), hence .T
+    attn.W_key.weight.copy_(W_K.T)
+    attn.W_value.weight.copy_(W_V.T)
+
+torch.allclose(attn(X.unsqueeze(0))[0], Z, atol=1e-6)       # True
+```
 
 ## What the mask makes possible
 

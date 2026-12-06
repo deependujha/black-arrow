@@ -121,31 +121,51 @@ The 4-token pass left this in the cache:
 
 ```text
 K cache                            V cache
-the    [ −0.29  −2.31  −0.29  −0.51 ]   [ −0.10  −0.28   0.52   1.03 ]
-next   [ −1.17   2.35   0.11  −0.41 ]   [  0.66   0.23  −1.81  −0.19 ]
-day    [ −0.28  −4.57  −1.91  −0.68 ]   [ −0.63  −0.15   0.02   1.60 ]
-is     [  0.24  −2.00  −3.56   2.43 ]   [  1.16   2.14  −2.84  −2.62 ]
+the    [  0.11  −1.50   1.85   1.69 ]   [  0.61   1.78   2.19   0.27 ]
+next   [  0.43  −0.71   1.31   0.85 ]   [ −0.29   0.11   2.26   0.06 ]
+day    [ −0.82  −0.20   0.62   2.56 ]   [  1.58   0.40  −0.51   0.55 ]
+is     [ −0.81  −0.73   0.00   0.11 ]   [ −0.97   1.78   1.26   0.13 ]
 ```
 
 Now `bright` arrives. Three small products, each a vector of 8 numbers times an 8×4 matrix:
 
 ```text
-q(bright) = [  0.76   2.09   0.42   1.03 ]
-k(bright) = [ −1.22  −2.16  −0.65  −0.46 ]      appended to the K cache as row 5
-v(bright) = [  0.14   1.11  −0.28   1.18 ]      appended to the V cache as row 5
+q(bright) = [ −0.94   2.38   2.55  −0.54 ]
+k(bright) = [  2.50   0.49  −0.60  −2.10 ]      appended to the K cache as row 5
+v(bright) = [ −1.40  −1.70   2.35  −1.66 ]      appended to the V cache as row 5
 ```
 
 Then one row of attention:
 
 ```text
                  the     next    day      is     bright
-scores        [ −5.72    3.66  −11.29   −2.99   −6.19 ]     q(bright) · Kᵀ
-weights       [  0.01    0.95    0.00    0.03    0.01 ]     softmax(scores / 2)
+scores        [  0.15    0.80    0.52   −1.05   −1.58 ]     q(bright) · Kᵀ
+weights       [  0.22    0.30    0.26    0.12    0.09 ]     softmax(scores / 2)
 
-context(bright) = weights · V = [ 0.67  0.30  −1.82  −0.25 ]
+context(bright) = weights · V = [ 0.22  0.59  1.40  0.08 ]
 ```
 
 This is exactly the last row of the [causal attention example](../00_llm_core/attention/03_causal_attention.md#the-worked-example), which was computed from the full 5×5 matrix. Same result, a fraction of the work.
+
+The same step in code:
+
+```python
+import torch
+
+torch.manual_seed(235)
+X = torch.randn(5, 8)                           # the, next, day, is, bright
+W_Q, W_K, W_V = torch.randn(3, 8, 4) * 0.5      # the weights of the attention pages
+
+K_cache, V_cache = X[:4] @ W_K, X[:4] @ W_V     # what the 4-token pass left behind
+
+x_new = X[4:]                                   # only `bright` is processed: (1, 8)
+q, k, v = x_new @ W_Q, x_new @ W_K, x_new @ W_V # three small products
+K = torch.cat([K_cache, k])                     # (5, 4): the cache grows by one row
+V = torch.cat([V_cache, v])
+
+weights = torch.softmax(q @ K.T / 2, dim=-1)    # (1, 5): one row of attention, no mask
+context = weights @ V                           # (1, 4): [0.22, 0.59, 1.40, 0.08]
+```
 
 ## In a full model
 
@@ -250,14 +270,14 @@ The memory grows **linearly** with the sequence length, the batch size, the dept
 
 ## Shrinking the cache
 
-The memory problem has produced a family of fixes. All of them keep the cache and make it smaller.
+The memory problem has produced a family of fixes. All of them keep the cache and make it smaller. The first three change the attention layer itself, and each has its own page in [Shrinking the KV cache](./attention_variants/intro.md).
 
 | Technique | What it does | Cache per token, per layer |
 |---|---|---|
 | Multi-head attention (baseline) | every head has its own keys and values | `2 × N × H` |
-| **Multi-query attention (MQA)** | all heads share one key head and one value head | `2 × H` |
-| **Grouped-query attention (GQA)** | heads share keys and values in `g` groups | `2 × g × H` |
-| **Multi-head latent attention (MLA)** | caches one small latent vector, and rebuilds keys and values from it | `d_c + d_R` |
+| [**Multi-query attention (MQA)**](./attention_variants/01_mqa.md) | all heads share one key head and one value head | `2 × H` |
+| [**Grouped-query attention (GQA)**](./attention_variants/02_gqa.md) | heads share keys and values in `G` groups | `2 × G × H` |
+| [**Multi-head latent attention (MLA)**](./attention_variants/03_mla.md) | caches one small latent vector, and rebuilds keys and values from it | `d_c + d_R` |
 | Quantising the cache | stores each number in fewer bits | same count, fewer bytes |
 
 - MQA is the smallest but costs quality. GQA is the middle ground used by most open models (Llama, Mistral).
@@ -294,18 +314,18 @@ class CachedMultiHeadAttention(nn.Module):
         mask = torch.triu(torch.ones(context_length, context_length), diagonal=1).bool()
         self.register_buffer("mask", mask)
 
-    def split_heads(self, t):                               # (b, n, d_out) -> (b, heads, n, head_dim)
+    def split_heads(self, t):  # (b, n, d_out) -> (b, heads, n, head_dim)
         b, n, _ = t.shape
         return t.view(b, n, self.num_heads, self.head_dim).transpose(1, 2)
 
-    def forward(self, x, cache=None):                       # x: (b, n_new, d_in), only the NEW tokens
+    def forward(self, x, cache=None):                # x: (b, n_new, d_in), only the NEW tokens
         b, n_new, _ = x.shape
-        queries = self.split_heads(self.W_query(x))         # (b, heads, n_new, head_dim)
+        queries = self.split_heads(self.W_query(x))  # (b, heads, n_new, head_dim)
         keys = self.split_heads(self.W_key(x))
         values = self.split_heads(self.W_value(x))
 
-        if cache is not None:                               # put the old keys and values in front
-            keys = torch.cat([cache[0], keys], dim=2)       # (b, heads, n_total, head_dim)
+        if cache is not None:                          # put the old keys and values in front
+            keys = torch.cat([cache[0], keys], dim=2)  # (b, heads, n_total, head_dim)
             values = torch.cat([cache[1], values], dim=2)
         n_total = keys.shape[2]
 
@@ -315,7 +335,7 @@ class CachedMultiHeadAttention(nn.Module):
         weights = torch.softmax(scores / self.head_dim ** 0.5, dim=-1)
 
         context = (weights @ values).transpose(1, 2).contiguous().view(b, n_new, -1)
-        return self.out_proj(context), (keys, values)       # the second item is the updated cache
+        return self.out_proj(context), (keys, values)  # the second item is the updated cache
 ```
 
 - **`x` holds only the new tokens.** In prefill that is the whole prompt (`n_new = n_total`). In decode it is one token (`n_new = 1`).
@@ -328,20 +348,20 @@ Check that it gives the same result as a full pass:
 ```python
 torch.manual_seed(0)
 attn = CachedMultiHeadAttention(d_in=8, d_out=4, context_length=16, num_heads=2)
-x = torch.randn(1, 5, 8)                         # 5 tokens
+x = torch.randn(1, 5, 8)                      # 5 tokens
 
-full, _ = attn(x)                                # no cache: all 5 tokens at once
+full, _ = attn(x)                             # no cache: all 5 tokens at once
 
-out, cache = attn(x[:, :4])                      # prefill: the first 4 tokens
-last, cache = attn(x[:, 4:], cache)              # decode: only token 5
+out, cache = attn(x[:, :4])                   # prefill: the first 4 tokens
+last, cache = attn(x[:, 4:], cache)           # decode: only token 5
 
-torch.allclose(full[:, 4:], last, atol=1e-6)     # True
-cache[0].shape                                   # torch.Size([1, 2, 5, 2])  keys: (b, heads, n, head_dim)
+torch.allclose(full[:, 4:], last, atol=1e-6)  # True
+cache[0].shape                                # torch.Size([1, 2, 5, 2]): (b, heads, n, head_dim)
 ```
 
 ### With Hugging Face
 
-`transformers` returns the cache as `past_key_values`. The generation loop feeds only the newest token and passes the cache back in:
+`transformers` hands the cache back with every forward pass. The generation loop feeds only the newest token and passes the cache back in:
 
 ```python
 import torch
@@ -351,13 +371,13 @@ tok = AutoTokenizer.from_pretrained("gpt2")
 model = AutoModelForCausalLM.from_pretrained("gpt2").eval()
 
 ids = tok("The next day is bright", return_tensors="pt").input_ids
-past = None
+cache = None
 
 with torch.no_grad():
     for _ in range(20):
-        inp = ids if past is None else ids[:, -1:]              # prefill, then one token per step
-        out = model(inp, past_key_values=past, use_cache=True)
-        past = out.past_key_values                              # the updated KV cache
+        inp = ids if cache is None else ids[:, -1:]  # prefill, then one token per step
+        out = model(inp, cache=cache, use_cache=True)
+        cache = out.cache                            # the updated KV cache
         next_id = out.logits[:, -1].argmax(dim=-1, keepdim=True)
         ids = torch.cat([ids, next_id], dim=1)
 
@@ -367,12 +387,14 @@ print(tok.decode(ids[0]))
 
 `model.generate(...)` does the same internally. The cache is on by default, and `use_cache=False` turns it off, which is how the lecture compares the two.
 
+**Note:** the argument and the output field are called `cache` in recent versions of `transformers` (checked with 5.26). Older versions, and the lecture, call them `past_key_values`.
+
 ## Summary
 
 - Generation needs only the **last position's** output, and old tokens' **keys and values never change** thanks to the causal mask.
 - So each layer saves keys and values, and a decode step computes one query, one key, and one value, then one row of attention.
 - Old queries are never reused, which is why it is a **KV** cache.
 - Compute per token becomes almost flat. The price is memory: `2 × L × B × S × N × H` numbers, per request.
-- That memory is the main limit on long contexts and on how many requests a GPU can serve. MQA, GQA, and MLA all exist to shrink it.
+- That memory is the main limit on long contexts and on how many requests a GPU can serve. [MQA, GQA, and MLA](./attention_variants/intro.md) all exist to shrink it.
 
 Source: [Vizuara, Key Value Cache from Scratch](https://www.youtube.com/watch?v=IDwTiS4_bKo) (Build DeepSeek from Scratch series), plus own measurements.

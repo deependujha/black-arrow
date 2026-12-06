@@ -12,25 +12,32 @@ x ─► LayerNorm ─► Attention ─► (+) ─► LayerNorm ─► FFN ─�
 
 The FFN is an **expansion-contraction** network, applied to each token on its own:
 
+$$
+\text{FFN}(x) = \sigma(x W\_1 + b\_1) \\, W\_2 + b\_2
+$$
+
 ```text
-d ──(expand)──► 4d ──(activation)──► 4d ──(contract)──► d
+d ──(expand, W_1)──► 4d ──(activation σ)──► 4d ──(contract, W_2)──► d
 ```
 
 - **Expand:** project the token from dimension `d` to `4d`.
 - **Contract:** project it back to `d`.
+- `σ` is a non-linearity: GELU in GPT-2, SiLU in most current models.
 - The output has the same shape as the input.
 
 The wide hidden layer gives the model a richer space to work in. Remove the FFN and model quality drops.
 
 ### It is most of the block
 
-For `d = 768` (GPT-2 small), counting weights only:
+```python
+import torch.nn as nn
 
-```text
-expand    768 × 3072 = 2,359,296
-contract  3072 × 768 = 2,359,296
-FFN total            = 4,718,592   ≈ 4.7M per block
-12 blocks            ≈ 56.6M
+d = 768                                                     # GPT-2 small
+ffn = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+count = lambda module: sum(p.numel() for p in module.parameters())
+
+count(ffn)                  # 4,722,432   (4,718,592 weights + 3,840 biases)
+12 * count(ffn)             # 56,669,184  over the 12 blocks
 ```
 
 The attention sub-layer of the same block has `4 × 768² ≈ 2.4M` weights. So the FFN holds about **two thirds** of each block's parameters, and in a dense model every token pays for all of them, in training and in inference.
@@ -59,9 +66,25 @@ Dense block                     MoE block
                                     output
 ```
 
+In one formula, for a token `x`:
+
+$$
+y = \sum\_{i \in \mathcal{T}(x)} g\_i(x) \\, E\_i(x)
+$$
+
+| Symbol | Meaning |
+|---|---|
+| `E_i` | expert `i`, an FFN |
+| `T(x)` | the set of `k` experts the router picked for this token |
+| `g_i(x)` | the **gate**: how much weight expert `i` gets. The gates of one token sum to 1 |
+
 - Every block gets its own set of experts. 12 blocks with 4 experts each means 48 experts.
 - A small **router** decides, per token, which experts run.
 - The output shape is unchanged, so the rest of the transformer does not notice.
+
+<img src="images/switch_transformer_block.svg" alt="Left: a transformer block in which the feed-forward layer is replaced by a switching FFN layer. Right: two tokens, 'More' and 'Parameters'. For each token a router produces a probability for each of four FFN experts, the token is sent to the expert with the highest probability (FFN 2 for the first token, FFN 1 for the second), and the expert's output is multiplied by that probability." style="background: #fff; padding: 8px; border-radius: 6px;">
+
+*Image: Fedus et al., [Switch Transformers](https://arxiv.org/abs/2101.03961), Figure 2. This model sends each token to a single expert (`k = 1`).*
 
 Adding networks sounds like more work, not less. It is less because of sparsity.
 
@@ -74,6 +97,14 @@ Adding networks sounds like more work, not less. It is less because of sparsity.
 | Parameters used per token | all | only the `k` active experts |
 | FFN compute per token | 1 full FFN | `k` expert FFNs |
 | Total parameters | 1 FFN per block | `N` experts per block |
+
+```python
+num_experts, top_k = 8, 2
+
+total = num_experts * count(ffn)        # 37,779,456   held in memory
+active = top_k * count(ffn)             #  9,444,864   used for one token
+active / total                          # 0.25
+```
 
 Two ways to read this:
 

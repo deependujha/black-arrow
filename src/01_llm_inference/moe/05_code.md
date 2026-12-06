@@ -1,6 +1,6 @@
 # Code from scratch
 
-A sparse MoE layer in PyTorch, built in the same order as the [forward pass](./02_forward_pass.md), then dropped into a small GPT.
+A sparse MoE layer in PyTorch, built in the same order as the [forward pass](./02_forward_pass.md), then dropped into a small GPT and trained.
 
 The code follows [makeMoE](https://github.com/AviSoori1x/makeMoE) by Avinash Sooriyarachchi, with the surrounding transformer from Karpathy's [nanoGPT](https://github.com/karpathy/nanoGPT).
 
@@ -103,11 +103,11 @@ class TopkRouter(nn.Module):
 
 A plain router tends to keep choosing the experts it already prefers. **Noisy top-k gating** adds Gaussian noise to the logits before top-k, so other experts get picked now and then. It is a fourth balancing trick, next to the three on the [balancing page](./03_balancing.md).
 
-```text
-noisy_logits = logits + N(0, 1) × softplus(noise_logits)
-```
+$$
+H(x) = x W\_r + \epsilon \cdot \text{softplus}(x W\_{\text{noise}}) \qquad \epsilon \sim \mathcal{N}(0, 1)
+$$
 
-- A second linear layer predicts, per token and per expert, how much noise to add.
+- A second linear layer, `W_noise`, predicts per token and per expert how much noise to add.
 - `softplus` keeps that scale positive.
 - Everything after this step is unchanged.
 
@@ -121,17 +121,17 @@ class NoisyTopkRouter(nn.Module):
 
     def forward(self, x):
         logits = self.topkroute_linear(x)
+        if self.training:  # explore only while training
+            noise = torch.randn_like(logits) * F.softplus(self.noise_linear(x))
+            logits = logits + noise
 
-        noise = torch.randn_like(logits) * F.softplus(self.noise_linear(x))
-        noisy_logits = logits + noise
-
-        top_k_logits, indices = noisy_logits.topk(self.top_k, dim=-1)
-        sparse_logits = torch.full_like(noisy_logits, float("-inf"))
+        top_k_logits, indices = logits.topk(self.top_k, dim=-1)
+        sparse_logits = torch.full_like(logits, float("-inf"))
         sparse_logits = sparse_logits.scatter(-1, indices, top_k_logits)
         return F.softmax(sparse_logits, dim=-1), indices
 ```
 
-> **Note:** the noise is added on every call, including after `model.eval()`, so routing is slightly random at inference too. This follows makeMoE. In the 2017 paper the noise is a training-time device. Wrap the two noise lines in `if self.training:` to make inference deterministic.
+> **Note:** makeMoE and the lecture add the noise on every call, also after `model.eval()`, so their routing is slightly random at inference too. In the 2017 paper the noise is a training-time device, and the `if self.training:` line above follows the paper.
 
 ## The sparse MoE layer
 
@@ -187,10 +187,10 @@ The MoE layer goes exactly where the FFN was. Nothing else changes.
 
 ```python
 class Block(nn.Module):
-    def __init__(self, n_embed, n_head, num_experts, top_k):
+    def __init__(self, n_embed, n_head, num_experts, top_k, context_length, dropout=0.1):
         super().__init__()
-        self.sa = MultiHeadAttention(n_head, n_embed // n_head)
-        self.smoe = SparseMoE(n_embed, num_experts, top_k)   # was: FeedForward(n_embed)
+        self.sa = MultiHeadAttention(n_embed, n_embed, context_length, n_head, dropout)
+        self.smoe = SparseMoE(n_embed, num_experts, top_k, dropout)  # was: FeedForward(n_embed)
         self.ln1 = nn.LayerNorm(n_embed)
         self.ln2 = nn.LayerNorm(n_embed)
 
@@ -200,11 +200,11 @@ class Block(nn.Module):
         return x
 ```
 
-`MultiHeadAttention` is standard causal self-attention. Dropout lives inside the attention and expert modules.
+`MultiHeadAttention` is the class from the [multi-head attention page](../../00_llm_core/attention/04_multi_head_attention.md#code), unchanged.
 
 ## The full model
 
-The rest is nanoGPT:
+The rest is a small GPT:
 
 ```text
 token embedding + position embedding
@@ -219,7 +219,30 @@ token embedding + position embedding
 Linear(n_embed → vocab_size)   → logits → cross-entropy against the next token
 ```
 
-- **Data:** tiny Shakespeare (`input.txt`), character-level tokenisation, 90% train and 10% validation.
+```python
+class MoEGPT(nn.Module):
+    def __init__(self, vocab_size, block_size, n_embed, n_head, n_layer, num_experts, top_k):
+        super().__init__()
+        self.token_embedding = nn.Embedding(vocab_size, n_embed)
+        self.position_embedding = nn.Embedding(block_size, n_embed)
+        self.blocks = nn.ModuleList(
+            [Block(n_embed, n_head, num_experts, top_k, block_size) for _ in range(n_layer)]
+        )
+        self.ln_f = nn.LayerNorm(n_embed)
+        self.lm_head = nn.Linear(n_embed, vocab_size)
+
+    def forward(self, idx, targets=None):                       # idx: (B, T) token ids
+        positions = torch.arange(idx.shape[1], device=idx.device)
+        x = self.token_embedding(idx) + self.position_embedding(positions)
+        for block in self.blocks:
+            x = block(x)
+        logits = self.lm_head(self.ln_f(x))                     # (B, T, vocab_size)
+        if targets is None:
+            return logits, None
+        return logits, F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
+```
+
+- **Data:** tiny Shakespeare ([`input.txt`](https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt), 1.1M characters), character-level tokenisation, 90% train and 10% validation.
 - **Batches:** `x` is a window of `block_size` characters, `y` is the same window shifted by one.
 - **Optimiser:** AdamW.
 
@@ -235,39 +258,80 @@ Linear(n_embed → vocab_size)   → logits → cross-entropy against the next t
 | `dropout` | 0.1 |
 | `learning_rate` | 1e-3 |
 
-That gives about **9.0M parameters**, of which 8.4M are experts. Each token uses 2 of the 8 experts per block, so only a quarter of the expert parameters run per token.
+```python
+text = open("input.txt", encoding="utf-8").read()
+chars = sorted(set(text))  # 65 characters: the vocabulary
+stoi = {c: i for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text])
+split = int(0.9 * len(data))
+train_data, val_data = data[:split], data[split:]
 
-Training length decides everything. After 20 iterations the output is noise. After about 200 it already picks up the `SPEAKER:` dialogue layout and sentence lengths. Readable Shakespeare-like text takes tens of thousands of iterations.
+batch_size, block_size = 16, 32
 
-> **Note:** this model has no balancing loss and no capacity limit. Only the noise in the router spreads the load.
+
+def get_batch(source):
+    starts = torch.randint(len(source) - block_size, (batch_size,))
+    x = torch.stack([source[i:i + block_size] for i in starts])
+    y = torch.stack([source[i + 1:i + block_size + 1] for i in starts])  # shifted by one
+    return x, y
+
+
+torch.manual_seed(1337)
+model = MoEGPT(vocab_size=len(chars), block_size=block_size,
+               n_embed=128, n_head=8, n_layer=8, num_experts=8, top_k=2)
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+
+sum(p.numel() for p in model.parameters())                      # 8,996,545
+
+for step in range(2000):
+    xb, yb = get_batch(train_data)
+    _, loss = model(xb, yb)
+    optimizer.zero_grad(set_to_none=True)
+    loss.backward()
+    optimizer.step()
+```
+
+The model has **8,996,545 parameters**, of which 8,429,568 (93.7%) are experts. Each token uses 2 of the 8 experts per block, so only a quarter of the expert parameters run per token.
+
+One run on a laptop CPU:
+
+| Step | Train loss | Validation loss |
+|---|---|---|
+| 0 | 4.289 | 4.288 |
+| 20 | 2.890 | 2.914 |
+| 200 | 2.364 | 2.387 |
+| 500 | 2.089 | 2.126 |
+| 1,000 | 1.845 | 1.959 |
+| 2,000 | 1.636 | 1.776 |
+
+At step 0 the loss is about `ln(65) = 4.17`, a uniform guess over the 65 characters. A sample after 2,000 steps:
+
+```text
+YORK:
+God intering the teart.
+
+KING S XINCENTER EDWARD II:
+I
+```
+
+Training length decides everything. After 20 steps the output is noise. After about 200 it already picks up the `SPEAKER:` dialogue layout and sentence lengths. After 2,000 the words are mostly word-shaped. Readable Shakespeare-like text takes tens of thousands of steps.
+
+> **Note:** this model has no balancing loss and no capacity limit. Only the noise in the router spreads the load, and it does not spread it well: after these 2,000 steps one expert of the last block handles 39% of the tokens and another 0.2%. The [balancing page](./03_balancing.md#what-it-does-to-a-real-model) shows the same run with a load balancing loss.
 
 ## Extensions
 
-The lecture leaves three things as exercises. The first two are short enough to show.
+The lecture leaves three things as exercises.
 
 ### Balancing losses
 
-Both losses from the [balancing page](./03_balancing.md), written against the router outputs:
+`importance_loss` and `load_balancing_loss` are defined on the [balancing page](./03_balancing.md#the-loss). To train with the load balancing loss, the router has to return the full softmax as well, and each block's term is added to the cross-entropy:
 
-```python
-def importance_loss(gating, lam=0.01):
-    """lam * CV(expert importance)^2"""
-    importance = gating.reshape(-1, gating.size(-1)).sum(dim=0)
-    cv = importance.std(unbiased=False) / importance.mean()
-    return lam * cv ** 2
-
-
-def load_balancing_loss(probs, indices, lam=0.01):
-    """lam * N * sum(f_i * P_i)"""
-    n = probs.size(-1)
-    P = probs.reshape(-1, n).mean(dim=0)                               # share of probability
-    f = F.one_hot(indices[..., 0].reshape(-1), n).float().mean(dim=0)  # share of tokens
-    return lam * n * (f * P).sum()
+```text
+NoisyTopkRouter.forward   return gating, indices, F.softmax(logits, dim=-1)
+SparseMoE.forward         self.balance = load_balancing_loss(probs.view(-1, N),
+                                                             indices.view(-1, k))
+training loop             loss = loss + sum(b.smoe.balance for b in model.blocks)
 ```
-
-On the worked example these return `0.035 × λ` and `0.0101`, matching the hand calculation. The second value assumes the tie in the `is` row is broken towards `E1`, as it was by hand. `indices[..., 0]` is each token's top expert, which is the top-1 definition of `f`. Add either to the cross-entropy loss before `backward()`.
-
-`unbiased=False` gives the population standard deviation used in the worked example.
 
 ### DeepSeek-style layer
 
@@ -289,6 +353,7 @@ class DeepSeekMoE(nn.Module):
         self.router = nn.Linear(n_embed, n_routed, bias=False)
         # a buffer, not a parameter: updated by hand, never by the optimiser
         self.register_buffer("balance_bias", torch.zeros(n_routed))
+        self.last_load = None
 
     def forward(self, x):
         flat_x = x.reshape(-1, x.size(-1))                 # (B*T, d)
@@ -309,10 +374,11 @@ class DeepSeekMoE(nn.Module):
             if mask.any():
                 out[mask] += expert(flat_x[mask]) * gates[mask, i].unsqueeze(1)
 
+        self.last_load = torch.bincount(indices.flatten(), minlength=len(self.routed)).float()
         if self.training:                                  # loss-free balancing
             with torch.no_grad():
-                load = torch.bincount(indices.flatten(), minlength=len(self.routed)).float()
-                self.balance_bias += self.bias_update_speed * torch.sign(load.mean() - load)
+                violation = self.last_load.mean() - self.last_load
+                self.balance_bias += self.bias_update_speed * torch.sign(violation)
 
         return out.view_as(x)
 ```
@@ -325,13 +391,27 @@ How it maps to the three innovations:
 
 A quick check with 1 shared and 15 routed experts, `top_k = 3`, and a router deliberately skewed toward one expert:
 
+```python
+torch.manual_seed(0)
+moe = DeepSeekMoE(n_embed=32, n_routed=15, n_shared=1, top_k=3, hidden=32)
+with torch.no_grad():
+    moe.router.weight[0] += 0.1  # expert 0 now scores high for every token
+moe.train()
+
+for step in range(301):
+    x = torch.randn(32, 64, 32) + 0.5               # 2,048 tokens per step
+    moe(x)
+    if step in (0, 300):
+        print(step, int(moe.last_load.max()), int(moe.last_load.min()))
+```
+
 | | Busiest expert | Idlest expert |
 |---|---|---|
-| First step | 2037 tokens | 16 tokens |
-| After 300 steps | 492 tokens | 348 tokens |
+| First step | 1806 tokens | 19 tokens |
+| After 300 steps | 449 tokens | 377 tokens |
 
-The average load is 410 tokens. The bias pulls every expert toward it without any loss term.
+The average load is `2048 × 3 / 15 = 410` tokens. The bias pulls every expert toward it without any loss term.
 
 ### Capacity factor
 
-Not implemented here. To add it: compute `capacity = int(tokens × top_k / num_experts × capacity_factor)`, and in the expert loop keep only the first `capacity` tokens of `flat_mask`. The rest skip that expert.
+`expert_capacity` and `apply_capacity` are on the [balancing page](./03_balancing.md#capacity-factor). To use them in `SparseMoE`, compute the mask once per forward pass and skip the dropped (token, expert) pairs in the expert loop. Those tokens then get that expert's contribution from nowhere, and move on through the shortcut.

@@ -67,6 +67,29 @@ $$
 - For example, when generating the first French word, the weights might be 80% on `h1`, 10% on `h2`, 10% on `h3`.
 - The weights are not hand-written. A small neural network computes them, and it is trained together with the rest of the model.
 
+That small network scores each encoder state `h_i` against the decoder's current state `s_{t−1}`, and a softmax turns the scores into weights:
+
+$$
+e_{t,i} = v_a^\top \tanh\big(W_a \\, s_{t-1} + U_a \\, h_i\big) \qquad \alpha_{t,i} = \frac{\exp(e_{t,i})}{\sum_j \exp(e_{t,j})}
+$$
+
+`W_a`, `U_a`, and `v_a` are the trainable parts. One decoding step in code, with random untrained weights:
+
+```python
+import torch
+
+torch.manual_seed(0)
+h = torch.randn(3, 6)                    # encoder states for "I", "will", "eat"
+s = torch.randn(6)                       # decoder state before it writes the next word
+W_a, U_a, v_a = torch.randn(6, 6) * 0.5, torch.randn(6, 6) * 0.5, torch.randn(6)
+
+e = torch.tanh(s @ W_a + h @ U_a) @ v_a  # one score per source word
+alpha = torch.softmax(e, dim=0)          # attention weights: tensor([0.19, 0.41, 0.41])
+c = alpha @ h                            # the context vector: a mix of h1, h2, h3
+```
+
+The score here is a small network with a `tanh` (**additive** attention). The Transformer replaced it with a plain dot product, which is where the rest of these pages are heading.
+
 <img src="images/bahdanau_attention.png" alt="Bahdanau attention: a bidirectional RNN encoder produces hidden states h1..hn. For each decoder state, alignment weights over all encoder states are combined into a context vector that feeds the decoder." style="background: #fff; padding: 8px; border-radius: 6px;">
 
 *Image: [Lilian Weng, Attention? Attention!](https://lilianweng.github.io/posts/2018-06-24-attention/), after Bahdanau et al., 2015.*
@@ -165,6 +188,17 @@ The raw dot product has four built-in limits:
 - **Every token attends mostly to itself.** A vector is very similar to itself, so the diagonal tends to dominate.
 - **Nothing can be learned.** The scores are fixed by the embeddings. There is no knob for training to turn.
 
+Two of these are easy to see with five random embeddings:
+
+```python
+torch.manual_seed(1)
+x = torch.randn(5, 8)             # 5 token embeddings
+
+scores = x @ x.T                  # the dot product of every pair
+torch.allclose(scores, scores.T)  # True: symmetric
+scores.argmax(dim=-1)             # tensor([0, 1, 2, 3, 4]): every token prefers itself
+```
+
 ## The fix: trainable projections
 
 The standard deep-learning move: when you cannot write the rule by hand, put in a trainable matrix and let training find it. (It is the same reason a CNN learns its own image features.)
@@ -183,6 +217,18 @@ This removes every limit above:
 - `W_Q` and `W_K` are different, so the score is **no longer symmetric**.
 - The comparison happens in a new, learned space where "refers to" can score higher than "is similar to".
 - Both matrices are trained by backpropagation, so the model learns what relevance means.
+
+The same five embeddings, now projected first:
+
+```python
+W_Q, W_K = torch.randn(2, 8, 4) * 0.5  # two different projections
+scores = (x @ W_Q) @ (x @ W_K).T
+
+torch.allclose(scores, scores.T)       # False: who looks at whom now matters
+scores.argmax(dim=-1)                  # tensor([3, 3, 2, 1, 0]): no longer the diagonal
+```
+
+These matrices are random, so the pattern means nothing yet. The point is that the score is now something training can shape.
 
 Trained models really do resolve the example. In GPT-2 small, when the final `it` is the query, one attention head (layer 5, head 4) puts **87%** of its weight on `ball`. Averaged over all 144 heads, `ball` gets 1.5× the weight of `dog`.
 

@@ -12,9 +12,9 @@ Read the pages in order. Each one builds on the previous.
 |---|---|---|
 | 1 | [Intuition](./01_intuition.md) | Where MoE sits in the transformer, sparsity, what experts learn |
 | 2 | [Forward pass](./02_forward_pass.md) | Router, top-k, softmax, weighted sum, with a worked example |
-| 3 | [Balancing](./03_balancing.md) | Auxiliary loss, load balancing loss, capacity factor |
+| 3 | [Balancing](./03_balancing.md) | Auxiliary loss, load balancing loss, capacity factor, and their effect on a real model |
 | 4 | [DeepSeek's MoE](./04_deepseek.md) | Loss-free balancing, shared experts, fine-grained experts |
-| 5 | [Code from scratch](./05_code.md) | The full layer in PyTorch, plus the DeepSeek variant |
+| 5 | [Code from scratch](./05_code.md) | The full layer in PyTorch inside a small trainable GPT, plus the DeepSeek variant |
 
 ## One running example
 
@@ -23,6 +23,22 @@ Pages 2 to 4 reuse the same toy setup, so the numbers carry over:
 - 4 tokens: `The`, `next`, `day`, `is`
 - embedding dimension 8
 - 3 experts, 2 active per token (`top_k = 2`)
+- one [gating matrix](./02_forward_pass.md#worked-example), which every later page reuses
+
+## The layer in one formula
+
+$$
+y = \sum\_{i \in \text{TopK}} g\_i(x) \\, E\_i(x) \qquad g(x) = \text{softmax}\big(\text{TopK}(x W\_r, k)\big)
+$$
+
+| Piece | What it does | Page |
+|---|---|---|
+| `E_i` | expert `i`, an ordinary feed-forward network | 1 |
+| `x · W_r` | the router: one score per expert | 2 |
+| `TopK` | keeps the `k` best experts for this token, drops the rest | 2 |
+| softmax | turns the kept scores into gate weights `g_i` that sum to 1 | 2 |
+| `Σ g_i · E_i(x)` | the weighted sum of the chosen experts' outputs | 2 |
+| balancing | keeps the router from sending everything to a few experts | 3, 4 |
 
 ## Vocabulary
 
