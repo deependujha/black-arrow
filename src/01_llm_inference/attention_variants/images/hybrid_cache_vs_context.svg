@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 444" width="760" height="444" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img"><title>KV cache size against context length for a model with the shape of Gemma 3 27B</title><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b9b9b9" stroke-width="2"/></pattern><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker></defs><rect width="760" height="444" fill="#ffffff"/><text x="26.0" y="26.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600" >KV cache of one request, Gemma 3 27B shape (62 layers, 16-bit)</text>
+<text x="26.0" y="50.0" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >GB</text>
+<line x1="56.0" y1="360.0" x2="496.0" y2="360.0" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="364.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >0</text>
+<line x1="56.0" y1="318.6" x2="496.0" y2="318.6" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="322.6" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >10</text>
+<line x1="56.0" y1="277.1" x2="496.0" y2="277.1" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="281.1" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >20</text>
+<line x1="56.0" y1="235.7" x2="496.0" y2="235.7" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="239.7" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >30</text>
+<line x1="56.0" y1="194.3" x2="496.0" y2="194.3" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="198.3" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >40</text>
+<line x1="56.0" y1="152.9" x2="496.0" y2="152.9" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="156.9" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >50</text>
+<line x1="56.0" y1="111.4" x2="496.0" y2="111.4" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="115.4" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >60</text>
+<line x1="56.0" y1="70.0" x2="496.0" y2="70.0" stroke="#e3e3e3" stroke-width="1" />
+<text x="48.0" y="74.0" font-size="11.5" fill="#666666" text-anchor="end" font-weight="400" >70</text>
+<line x1="56.0" y1="360.0" x2="56.0" y2="365.0" stroke="#9a9a9a" stroke-width="1" />
+<text x="56.0" y="380.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400" >0</text>
+<line x1="166.0" y1="360.0" x2="166.0" y2="365.0" stroke="#9a9a9a" stroke-width="1" />
+<text x="166.0" y="380.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400" >32K</text>
+<line x1="276.0" y1="360.0" x2="276.0" y2="365.0" stroke="#9a9a9a" stroke-width="1" />
+<text x="276.0" y="380.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400" >64K</text>
+<line x1="386.0" y1="360.0" x2="386.0" y2="365.0" stroke="#9a9a9a" stroke-width="1" />
+<text x="386.0" y="380.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400" >96K</text>
+<line x1="496.0" y1="360.0" x2="496.0" y2="365.0" stroke="#9a9a9a" stroke-width="1" />
+<text x="496.0" y="380.0" font-size="11.5" fill="#666666" text-anchor="middle" font-weight="400" >128K</text>
+<text x="276.0" y="402.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400" >context length (tokens)</text>
+<polyline points="56.0,360.0 59.4,357.8 496.0,84.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="496.0" cy="84.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="56.0,360.0 59.4,357.8 496.0,313.7" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="496.0" cy="313.7" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"/>
+<polyline points="56.0,360.0 59.4,357.8 496.0,357.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="496.0" cy="357.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="510.0" y="82.2" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >every layer global</text>
+<text x="510.0" y="98.2" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >66.6 GB at 128K</text>
+<text x="510.0" y="291.7" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >hybrid, 52 local + 10 global</text>
+<text x="510.0" y="307.7" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >11.2 GB at 128K</text>
+<text x="510.0" y="339.8" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >every layer local</text>
+<text x="510.0" y="355.8" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >0.52 GB, flat after 1,024 tokens</text>
+<rect x="26.0" y="417.0" width="14.0" height="14.0" rx="2" fill="#257de0" stroke="none" stroke-width="1" />
+<text x="46.0" y="429.0" font-size="12.5" fill="#666666" text-anchor="start" font-weight="400" >every layer global</text>
+<rect x="184.8" y="417.0" width="14.0" height="14.0" rx="2" fill="#00b894" stroke="none" stroke-width="1" />
+<text x="204.8" y="429.0" font-size="12.5" fill="#666666" text-anchor="start" font-weight="400" >hybrid (W = 1024)</text>
+<rect x="337.0" y="417.0" width="14.0" height="14.0" rx="2" fill="#f47230" stroke="none" stroke-width="1" />
+<text x="357.0" y="429.0" font-size="12.5" fill="#666666" text-anchor="start" font-weight="400" >every layer local (W = 1024)</text></svg>

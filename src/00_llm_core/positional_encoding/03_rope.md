@@ -340,7 +340,8 @@ There is one design it does **not** fit. [Multi-head latent attention](../../01_
 |---|---|---|---|
 | Original Transformer | sinusoidal, added at the input | | 10,000 |
 | GPT-2, BERT | learned table, added at the input | | |
-| Llama 2, Mistral 7B | RoPE | all 128 | 10,000 |
+| Llama 2, Mistral 7B v0.1 | RoPE | all 128 | 10,000 |
+| Mistral 7B v0.2, v0.3 | RoPE | all 128 | 1,000,000 |
 | Llama 3 | RoPE | all 128 | 500,000 |
 | Qwen2.5-7B | RoPE | all 128 | 1,000,000 |
 | DeepSeek-V2, V3 | decoupled RoPE | 64 of 192 | 10,000 |

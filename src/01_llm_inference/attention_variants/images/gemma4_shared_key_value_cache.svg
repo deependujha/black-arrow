@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 340" width="760" height="340" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img"><title>What a Gemma 4 global layer has to store per token when keys are reused as values</title><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#ffffff"/><line x1="0" y1="0" x2="0" y2="6" stroke="#b9b9b9" stroke-width="2"/></pattern><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#666666"/></marker></defs><rect width="760" height="340" fill="#ffffff"/><text x="24.0" y="26.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600" >One token in a Gemma 4 global layer: keys = values, p-RoPE with p = 0.25</text>
+<text x="24.0" y="48.0" font-size="12.5" fill="#666666" text-anchor="start" font-weight="400" >each bar is one cached vector, drawn in four equal parts</text>
+<text x="24.0" y="84.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >Stored separately</text>
+<text x="206.0" y="115.0" font-size="12.5" fill="#191919" text-anchor="end" font-weight="400" >key</text>
+<rect x="221.0" y="96.0" width="102.0" height="30.0" rx="4" fill="#257de0" stroke="none" stroke-width="1" />
+<text x="272.0" y="115.0" font-size="12" fill="#ffffff" text-anchor="middle" font-weight="600" >rotated</text>
+<rect x="325.0" y="96.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="376.0" y="115.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="429.0" y="96.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="480.0" y="115.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="533.0" y="96.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="584.0" y="115.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<text x="652.0" y="115.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="400" >1.0</text>
+<text x="206.0" y="151.0" font-size="12.5" fill="#191919" text-anchor="end" font-weight="400" >value</text>
+<rect x="221.0" y="132.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="272.0" y="151.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="325.0" y="132.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="376.0" y="151.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="429.0" y="132.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="480.0" y="151.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="533.0" y="132.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="584.0" y="151.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<text x="652.0" y="151.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="400" >1.0</text>
+<text x="652.0" y="184.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >2.0 in total</text>
+<line x1="24.0" y1="200.0" x2="736.0" y2="200.0" stroke="#e3e3e3" stroke-width="1" />
+<text x="24.0" y="226.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >Stored once</text>
+<text x="206.0" y="257.0" font-size="12.5" fill="#191919" text-anchor="end" font-weight="400" >value</text>
+<rect x="221.0" y="238.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="272.0" y="257.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="325.0" y="238.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="376.0" y="257.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="429.0" y="238.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="480.0" y="257.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<rect x="533.0" y="238.0" width="102.0" height="30.0" rx="4" fill="#d6e6f9" stroke="none" stroke-width="1" />
+<text x="584.0" y="257.0" font-size="12" fill="#191919" text-anchor="middle" font-weight="400" >not rotated</text>
+<text x="652.0" y="257.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="400" >1.0</text>
+<text x="206.0" y="293.0" font-size="12.5" fill="#191919" text-anchor="end" font-weight="400" >rotated part of the key</text>
+<rect x="221.0" y="274.0" width="102.0" height="30.0" rx="4" fill="#257de0" stroke="none" stroke-width="1" />
+<text x="272.0" y="293.0" font-size="12" fill="#ffffff" text-anchor="middle" font-weight="600" >rotated</text>
+<text x="652.0" y="293.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="400" >0.25</text>
+<text x="338.0" y="293.0" font-size="12" fill="#666666" text-anchor="start" font-weight="400" >the rest of the key is the value</text>
+<text x="652.0" y="326.0" font-size="12.5" fill="#191919" text-anchor="start" font-weight="600" >1.25 in total</text>
+<text x="638.0" y="326.0" font-size="12.5" fill="#666666" text-anchor="end" font-weight="400" >37.5% less than 2.0:</text></svg>

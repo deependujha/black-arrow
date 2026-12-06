@@ -1,12 +1,17 @@
 # Shrinking the KV cache
 
-The [KV cache](../02_kv_cache.md) makes generation fast and pays for it in memory. For long contexts and many users that memory is the limit. This section covers the three attention designs that make the cache smaller, in the order they were invented:
+The [KV cache](../02_kv_cache.md) makes generation fast and pays for it in memory. For long contexts and many users that memory is the limit. This section covers the attention designs that make the cache smaller. The first four pages cover three of them, in the order they were invented:
 
 - **Multi-query attention (MQA):** all heads share one key and one value.
 - **Grouped-query attention (GQA):** heads share keys and values in groups.
 - **Multi-head latent attention (MLA):** every head keeps its own keys and values, but they are rebuilt from one small cached vector.
 
 All three keep the cache. They change **what** a token leaves in it.
+
+The last two pages pull a different lever, **how many tokens** a layer keeps:
+
+- **Sliding window attention (SWA):** a layer attends to, and caches, only the last `W` tokens.
+- **Hybrid attention:** some layers use a sliding window and the others stay global. In recent models most are local.
 
 ## The one factor that can change
 
@@ -23,7 +28,9 @@ $$
 | `S` | sequence length | the context |
 | `2 × N × H` | one key and one value for each of `N` heads of dimension `H` | **the attention design** |
 
-Depth, load, and context are what they are. The only thing an attention design controls is how many numbers **one token leaves in one layer**. Every page in this section is about that number.
+Depth, load, and context are what they are. The first thing an attention design controls is how many numbers **one token leaves in one layer**. Pages 1 to 4 are about that number.
+
+The second thing is less obvious: `S` is the context, but a layer does not have to **keep** all of it. A layer that only attends to the last `W` tokens caches `min(S, W)` of them. Pages 5 and 6 are about that. The two levers are independent and multiply.
 
 ## The four designs
 
@@ -107,12 +114,14 @@ And MLA against MHA at two scales (Appendix D.2):
 | 2 | [Grouped-query attention](./02_gqa.md) | Key and value heads shared per group. The general class that contains MHA and MQA as special cases |
 | 3 | [Multi-head latent attention](./03_mla.md) | Cache one compressed latent, rebuild keys and values from it, and the absorption trick that makes this cheap |
 | 4 | [MLA with RoPE](./04_mla_rope.md) | Why rotary encoding breaks the trick, and DeepSeek's decoupled RoPE. The full layer as DeepSeek-V2 and V3 use it |
+| 5 | [Sliding window attention](./05_sliding_window.md) | Attending to the last `W` tokens only: the mask, the rolling buffer cache, reach across layers, and Mistral 7B |
+| 6 | [Hybrid attention](./06_hybrid_attention.md) | Local and global layers interleaved, the cache formula, and how Gemma, gpt-oss, and Laguna set the knobs |
 
-Before starting: [KV cache](../02_kv_cache.md) and [multi-head attention](../../00_llm_core/attention/04_multi_head_attention.md). Page 4 also needs [RoPE](../../00_llm_core/positional_encoding/03_rope.md).
+Before starting: [KV cache](../02_kv_cache.md) and [multi-head attention](../../00_llm_core/attention/04_multi_head_attention.md). Page 4 also needs [RoPE](../../00_llm_core/positional_encoding/03_rope.md). Pages 5 and 6 build only on page 2 (GQA) and can be read without pages 3 and 4. Page 6 also uses RoPE.
 
 ## One running example
 
-All four pages use the same toy setup:
+Pages 1 to 4 use the same toy setup (pages 5 and 6 need longer sequences and use 8 to 16 tokens with the same `d`, `N`, `H`):
 
 - 5 tokens: `the`, `next`, `day`, `is`, `bright`
 - model width `d = 8`
@@ -142,6 +151,8 @@ The lectures and the DeepSeek papers use different letters. These pages use the 
 | `d_q` | `d_c'` | `d_c'` | width of the query latent in MLA |
 | `d_R` | `d_h^R` | `d_h^R` | RoPE dimensions per head in MLA |
 | `L`, `B`, `S` | `L`, `B`, `S` | `l` | layers, batch size, sequence length |
+| `W` | | | window size of sliding window attention, counting the current token |
+| `L_g`, `L_l` | | | number of global and of local layers in a hybrid model |
 
 All formulas use the row-vector convention of the rest of this book: `X` has one row per token, and weights multiply from the right (`Q = X · W_Q`). The papers write column vectors (`q = W^Q h`), so their matrix shapes are the transposes of the ones here.
 
@@ -158,6 +169,11 @@ All formulas use the row-vector convention of the rest of this book: `X` has one
 | Low-rank | A wide matrix that is the product of two narrow ones. It has many entries but few degrees of freedom |
 | Absorption | Multiplying two fixed weight matrices together ahead of time, so one step replaces two |
 | Decoupled RoPE | Splitting queries and keys into a part without position and a small part with RoPE |
+| Window | The `W` most recent tokens, the only ones a sliding window layer attends to |
+| Local layer | A layer with sliding window attention. Its cache holds at most `W` tokens |
+| Global layer | A layer with ordinary full attention. Its cache holds every token |
+| Eviction | Deleting a token's keys and values from a cache once no later token can attend to them |
+| Receptive field (reach) | The input tokens that can influence one output position, through all layers |
 
 ## Timeline
 
@@ -170,9 +186,11 @@ All formulas use the row-vector convention of the rest of this book: `X` has one
 | 2024 May | [DeepSeek-V2](https://arxiv.org/abs/2405.04434) | Multi-head latent attention with decoupled RoPE |
 | 2024 Dec | [DeepSeek-V3](https://arxiv.org/abs/2412.19437) | Keeps the same MLA |
 
+Sliding window and hybrid attention have their own history, from Sparse Transformers to Gemma 4. It is in the [timeline of the hybrid attention page](./06_hybrid_attention.md#timeline).
+
 ## Source
 
-These notes follow five lectures of Vizuara's [Build DeepSeek from Scratch](https://www.youtube.com/playlist?list=PLPTV0NXA_ZSiOpKKlHCyOq9lnp-dLvlms) playlist:
+Pages 1 to 4 follow five lectures of Vizuara's [Build DeepSeek from Scratch](https://www.youtube.com/playlist?list=PLPTV0NXA_ZSiOpKKlHCyOq9lnp-dLvlms) playlist:
 
 1. [Multi-Query Attention Explained](https://www.youtube.com/watch?v=Z6B51Odtn-Y)
 2. [Understand Grouped Query Attention (GQA)](https://www.youtube.com/watch?v=kx3rETIxo4Q)
@@ -180,4 +198,6 @@ These notes follow five lectures of Vizuara's [Build DeepSeek from Scratch](http
 4. [Multi-Head Latent Attention Coded from Scratch in Python](https://www.youtube.com/watch?v=mIaWmJVrMpc)
 5. [How DeepSeek exactly implemented Latent Attention: MLA + RoPE](https://www.youtube.com/watch?v=m1x8vA_Tscc)
 
-Where a lecture is loose or a paper says something more precise, the notes follow the paper and mark it with **Note**. Model configurations quoted on these pages were read from each model's published `config.json`. All example outputs come from running the code shown.
+Pages 5 and 6 (sliding window and hybrid attention) are not from the lectures. They are written from the papers and reports of Mistral 7B, Gemma 2, 3 and 4, gpt-oss and Laguna, from the models' published configurations, from the code of Mistral, OpenAI, Hugging Face `transformers` and Poolside, and from two llama.cpp pull requests. The full list is at the [end of the hybrid attention page](./06_hybrid_attention.md#sources).
+
+Where a lecture is loose or a paper says something more precise, the notes follow the paper and mark it with **Note**. Model configurations quoted on these pages were read from each model's published `config.json` (for Gemma 2 and Gemma 3, whose repositories are gated, from public mirrors). All example outputs come from running the code shown.

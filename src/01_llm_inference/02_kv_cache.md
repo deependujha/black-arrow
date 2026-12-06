@@ -283,6 +283,11 @@ The memory problem has produced a family of fixes. All of them keep the cache an
 - MQA is the smallest but costs quality. GQA is the middle ground used by most open models (Llama, Mistral).
 - MLA is DeepSeek's design. With DeepSeek-V3's sizes (`d_c = 512`, plus 64 dimensions for positions) it stores 576 numbers per token per layer, against 32,768 for plain multi-head attention. That is about 57× less: the hypothetical 400 GB above becomes about 7 GB.
 
+Two more fixes leave the per-token size alone and change **how many tokens** a layer keeps. They are in the same section:
+
+- [**Sliding window attention**](./attention_variants/05_sliding_window.md): a layer attends to, and caches, only the last `W` tokens.
+- [**Hybrid attention**](./attention_variants/06_hybrid_attention.md): sliding window layers interleaved with global ones, as in Gemma, gpt-oss and Laguna.
+
 Two related ideas reuse the cache instead of shrinking it:
 
 - **Prompt caching:** requests that begin with the same prefix (a long system prompt, a document) reuse the cache of that prefix and skip its prefill.

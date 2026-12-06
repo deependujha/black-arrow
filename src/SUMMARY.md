@@ -21,6 +21,8 @@
       - [Grouped-query attention](./01_llm_inference/attention_variants/02_gqa.md)
       - [Multi-head latent attention](./01_llm_inference/attention_variants/03_mla.md)
       - [MLA with RoPE](./01_llm_inference/attention_variants/04_mla_rope.md)
+      - [Sliding window attention](./01_llm_inference/attention_variants/05_sliding_window.md)
+      - [Hybrid attention](./01_llm_inference/attention_variants/06_hybrid_attention.md)
    - [Mixture of Experts](./01_llm_inference/moe/intro.md)
       - [Intuition](./01_llm_inference/moe/01_intuition.md)
       - [Forward pass](./01_llm_inference/moe/02_forward_pass.md)
